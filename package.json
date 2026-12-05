@@ -1,7 +1,7 @@
 {
-  "name": "prism",
-  "productName": "PRISM",
-  "description": "PRISM — Desktop soundboard, instant replay clipper, and virtual microphone router",
+  "name": "prism-soundboard",
+  "productName": "Prism Soundboard",
+  "description": "Professional Windows Gaming & Streaming Soundboard with Virtual Microphone & Global Hotkeys",
   "version": "1.7.0",
   "private": true,
   "type": "module",
@@ -15,8 +15,8 @@
     "start": "node electron/starter.cjs"
   },
   "build": {
-    "appId": "com.prism.app",
-    "productName": "PRISM",
+    "appId": "com.prism.soundboard",
+    "productName": "Prism Soundboard",
     "publish": {
       "provider": "github",
       "owner": "fafaidot",
@@ -59,12 +59,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "PRISM",
-      "include": "build/installer.nsh",
-      "artifactName": "Prism Soundboard Setup ${version}.${ext}"
-    },
-    "portable": {
-      "artifactName": "Prism Soundboard ${version}.${ext}"
+      "shortcutName": "Prism Soundboard",
+      "include": "build/installer.nsh"
     }
   },
   "dependencies": {

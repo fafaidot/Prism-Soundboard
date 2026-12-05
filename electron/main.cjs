@@ -440,9 +440,9 @@ function getAppNativeIcon() {
 }
 
 // Ensure consistent app name and Windows taskbar grouping
-app.setName('PRISM');
+app.setName('Prism Soundboard');
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.prism.app');
+  app.setAppUserModelId('com.prism.soundboard');
 }
 
 // Storage directories & Mainstream Storage Engine
@@ -611,11 +611,11 @@ function createTray() {
       );
 
   tray = new Tray(trayIcon);
-  tray.setToolTip('PRISM');
+  tray.setToolTip('Prism Soundboard');
 
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: 'Open PRISM',
+      label: 'Open Prism Soundboard',
       click: () => {
         if (mainWindow) {
           mainWindow.show();
