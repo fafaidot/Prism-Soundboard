@@ -44,5 +44,7 @@ $ver = (Get-Content package.json | ConvertFrom-Json).version
 git tag "v$ver"
 git push origin "v$ver"
 node scripts/github-release.js
+update the release notes keep it simple without emojis and make 4-5 lines of bullet points.
 ```
+
 Confirm the release is published on `https://github.com/fafaidot/Prism-Soundboard/releases`.

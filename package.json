@@ -60,7 +60,11 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "PRISM",
-      "include": "build/installer.nsh"
+      "include": "build/installer.nsh",
+      "artifactName": "Prism Soundboard Setup ${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Prism Soundboard ${version}.${ext}"
     }
   },
   "dependencies": {

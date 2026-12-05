@@ -85,8 +85,8 @@ async function run() {
     console.log(`You can create the release directly at:`);
     console.log(`https://github.com/${owner}/${repo}/releases/new?tag=${version}&title=PRISM+${version}`);
     console.log(`And drag & drop these files:`);
-    console.log(`- dist-release/PRISM Setup ${pkg.version}.exe`);
-    console.log(`- dist-release/PRISM ${pkg.version}.exe`);
+    console.log(`- dist-release/Prism Soundboard Setup ${pkg.version}.exe`);
+    console.log(`- dist-release/Prism Soundboard ${pkg.version}.exe`);
     console.log(`======================================================\n`);
     return;
   }
@@ -138,14 +138,14 @@ async function run() {
   const uploadUrl = createRes.body.upload_url;
   const distDir = path.join(rootDir, 'dist-release');
 
-  const setupFile = `PRISM Setup ${pkg.version}.exe`;
+  const setupFile = `Prism Soundboard Setup ${pkg.version}.exe`;
   const setupPath = path.join(distDir, setupFile);
   if (fs.existsSync(setupPath)) {
     console.log(`Uploading ${setupFile}...`);
     await uploadAsset(uploadUrl, setupPath, setupFile);
   }
 
-  const portableFile = `PRISM ${pkg.version}.exe`;
+  const portableFile = `Prism Soundboard ${pkg.version}.exe`;
   const portablePath = path.join(distDir, portableFile);
   if (fs.existsSync(portablePath)) {
     console.log(`Uploading ${portableFile}...`);
