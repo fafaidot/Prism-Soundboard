@@ -25,7 +25,7 @@ import {
   RemoteConnectedDevice,
   ActivePlaybackEntry,
 } from '../types';
-import { getTheme } from '../themes';
+import { getTheme, getContrastColor } from '../themes';
 
 interface PhoneRemoteModalProps {
   isOpen: boolean;
@@ -111,25 +111,36 @@ const ToggleSwitch: React.FC<{
   onChange: (checked: boolean) => void;
   accent?: string;
   disabled?: boolean;
-}> = ({ checked, onChange, accent = 'var(--accent-color)', disabled = false }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    disabled={disabled}
-    onClick={() => !disabled && onChange(!checked)}
-    style={checked ? { backgroundColor: accent } : undefined}
-    className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 disabled:opacity-40 select-none ${
-      checked ? '' : 'bg-white/[0.06] border border-white/[0.12]'
-    }`}
-  >
-    <span
-      className={`block w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
-        checked ? 'translate-x-6' : 'translate-x-1'
+}> = ({ checked, onChange, accent = 'var(--accent-color)', disabled = false }) => {
+  const thumbColor = checked
+    ? accent.startsWith('#')
+      ? getContrastColor(accent)
+      : 'var(--accent-contrast, #0b0b0d)'
+    : '#d4d4d8';
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => !disabled && onChange(!checked)}
+      style={checked ? { backgroundColor: accent } : undefined}
+      className={`w-11 h-6 rounded-full border transition-colors relative inline-flex items-center cursor-pointer flex-shrink-0 disabled:opacity-40 select-none ${
+        checked
+          ? 'border-transparent'
+          : 'bg-white/[0.07] border-white/[0.14] hover:border-white/[0.22]'
       }`}
-    />
-  </button>
-);
+    >
+      <span
+        style={{ backgroundColor: thumbColor }}
+        className={`block w-4 h-4 rounded-full shadow-sm transition-transform ${
+          checked ? 'translate-x-[23px]' : 'translate-x-[3px]'
+        }`}
+      />
+    </button>
+  );
+};
 
 const ActorAvatar: React.FC<{
   initials?: string;
@@ -895,7 +906,7 @@ export const PhoneRemoteModal: React.FC<PhoneRemoteModalProps> = ({
                                   : localSettings.remoteControlPin || remoteStatus.pin;
                                 const label = guestEnabled ? 'Friend PIN' : 'PIN';
                                 navigator.clipboard?.writeText(
-                                  `Prism Soundboard: ${remoteStatus.tunnel!.url} (${label}: ${invitePin})`
+                                  `PRISM: ${remoteStatus.tunnel!.url} (${label}: ${invitePin})`
                                 );
                                 setCopiedFriendInvite(true);
                                 setTimeout(() => setCopiedFriendInvite(false), 2000);

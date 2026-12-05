@@ -28,7 +28,7 @@ import {
 import { AudioSettings } from '../types';
 import { audioEngine } from '../services/audioEngine';
 import { videoClipper } from '../services/videoClipper';
-import { getTheme, THEMES, applyThemeToDom } from '../themes';
+import { getTheme, getContrastColor, THEMES, applyThemeToDom } from '../themes';
 import prismLogo from '../assets/Prism.png';
 import { Slider } from './Slider';
 
@@ -52,25 +52,36 @@ const ToggleSwitch: React.FC<{
   onChange: (checked: boolean) => void;
   accent?: string;
   disabled?: boolean;
-}> = ({ checked, onChange, accent = 'var(--accent-color)', disabled = false }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    disabled={disabled}
-    onClick={() => !disabled && onChange(!checked)}
-    style={checked ? { backgroundColor: accent } : undefined}
-    className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer flex-shrink-0 disabled:opacity-40 select-none ${
-      checked ? '' : 'bg-white/[0.06] border border-white/[0.12]'
-    }`}
-  >
-    <span
-      className={`block w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
-        checked ? 'translate-x-6' : 'translate-x-1'
+}> = ({ checked, onChange, accent = 'var(--accent-color)', disabled = false }) => {
+  const thumbColor = checked
+    ? accent.startsWith('#')
+      ? getContrastColor(accent)
+      : 'var(--accent-contrast, #0b0b0d)'
+    : '#d4d4d8';
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => !disabled && onChange(!checked)}
+      style={checked ? { backgroundColor: accent } : undefined}
+      className={`w-11 h-6 rounded-full border transition-colors relative inline-flex items-center cursor-pointer flex-shrink-0 disabled:opacity-40 select-none ${
+        checked
+          ? 'border-transparent'
+          : 'bg-white/[0.07] border-white/[0.14] hover:border-white/[0.22]'
       }`}
-    />
-  </button>
-);
+    >
+      <span
+        style={{ backgroundColor: thumbColor }}
+        className={`block w-4 h-4 rounded-full shadow-sm transition-transform ${
+          checked ? 'translate-x-[23px]' : 'translate-x-[3px]'
+        }`}
+      />
+    </button>
+  );
+};
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -238,25 +249,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [isOpen]);
 
-  // Real-time microphone VU level polling
+  // Real-time microphone VU level polling (throttled to ~20fps to avoid excessive React re-renders)
   useEffect(() => {
     if (!isOpen || (activeTab !== 'voice' && activeTab !== 'devices')) return;
 
-    let animId: number;
-    const poll = () => {
+    let lastLvl = -1;
+    let lastDb = -999;
+    let lastGate: boolean | null = null;
+
+    const intervalId = setInterval(() => {
       const lvl = audioEngine.getMicLevel() / 100;
-      const db = audioEngine.getRawMicDb();
+      const db = Math.round(audioEngine.getRawMicDb());
       const gateOpen = audioEngine.getIsGateOpen();
 
-      setMicLevel(lvl);
-      setRawDb(db);
-      setIsGateOpen(gateOpen);
-      animId = requestAnimationFrame(poll);
-    };
+      if (Math.abs(lvl - lastLvl) > 0.005) {
+        lastLvl = lvl;
+        setMicLevel(lvl);
+      }
+      if (db !== lastDb) {
+        lastDb = db;
+        setRawDb(db);
+      }
+      if (gateOpen !== lastGate) {
+        lastGate = gateOpen;
+        setIsGateOpen(gateOpen);
+      }
+    }, 50);
 
-    animId = requestAnimationFrame(poll);
     return () => {
-      if (animId) cancelAnimationFrame(animId);
+      clearInterval(intervalId);
     };
   }, [isOpen, activeTab]);
 
@@ -338,10 +359,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleTestAudio = (deviceId: string) => {
+  const handleTestAudio = async (deviceId: string) => {
     try {
       const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
       const ctx = new AudioCtxClass();
+      if (deviceId && deviceId !== 'default' && deviceId !== 'communications' && 'setSinkId' in ctx) {
+        try {
+          await (ctx as any).setSinkId(deviceId);
+        } catch (e) {}
+      }
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -350,6 +376,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      osc.onended = () => {
+        ctx.close().catch(() => {});
+      };
       osc.start();
       osc.stop(ctx.currentTime + 0.35);
     } catch (e) {
@@ -421,7 +450,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e: any) {
       setUpdateResult({
         hasUpdate: false,
-        currentVersion: '1.6.2',
+        currentVersion: '1.7.0',
         error: e?.message || 'Failed to check updates.',
       });
     } finally {
@@ -478,7 +507,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <h2 className="text-[14px] font-black tracking-wide text-theme-primary flex items-center gap-1.5">
                   PRISM <span style={{ color: accent }}>SETTINGS</span>
                 </h2>
-                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.6.2</span>
+                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.0</span>
               </div>
             </div>
 
@@ -619,7 +648,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Sidebar Footer Info */}
           <div className="px-3 pt-4 border-t border-white/[0.08] flex flex-col gap-1">
-            <span className="text-[11px] font-medium text-theme-muted">Prism Soundboard</span>
+            <span className="text-[11px] font-medium text-theme-muted">PRISM</span>
             <span className="text-[10px] text-theme-muted/70">Production Release</span>
           </div>
         </aside>
@@ -1233,7 +1262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Start on Windows Boot
                       </span>
                       <p className="text-[11.5px] text-theme-muted">
-                        Automatically launch Prism Soundboard when Windows starts up.
+                        Automatically launch PRISM when Windows starts up.
                       </p>
                     </div>
                     <ToggleSwitch
@@ -1466,36 +1495,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </label>
                   </div>
                 </div>
-
-                {/* Frosted Glass Acrylic Toggle */}
-                <div className="py-5 first:pt-0 last:pb-0 flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <Sparkles size={16} style={{ color: accent }} />
-                      <span className="text-[13.5px] font-bold text-theme-primary">Frosted Glass Effects</span>
-                    </div>
-                    <p className="text-[11.5px] text-theme-muted">
-                      Enable translucent frosted glass and Windows 11 acrylic backdrop blur
-                    </p>
-                  </div>
-                  <ToggleSwitch
-                    checked={localSettings.enableFrostedGlass !== false}
-                    onChange={(checked) => {
-                      const updated = { ...localSettings, enableFrostedGlass: checked };
-                      setLocalSettings(updated);
-                      document.documentElement.classList.toggle('no-frosted-glass', !checked);
-                      if (document.body) {
-                        document.body.style.backgroundColor = checked ? 'transparent' : '#090b10';
-                      }
-                      onSaveSettings(updated, true);
-                      if (window.soundboardAPI?.sendIpcCommand) {
-                        window.soundboardAPI.sendIpcCommand('sync-settings-changed', updated);
-                        window.soundboardAPI.sendIpcCommand('set-frosted-glass-enabled', checked);
-                      }
-                    }}
-                    accent={accent}
-                  />
-                </div>
               </div>
             )}
 
@@ -1725,8 +1724,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                       <div>
                         <h4 className="text-[14px] font-bold text-theme-primary flex items-center gap-2">
-                          <span>Prism Soundboard</span>
-                          <span className="text-[12px] text-accent font-mono font-medium">v1.6.2</span>
+                          <span>PRISM</span>
+                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.0</span>
                         </h4>
                         <p className="text-[11.5px] text-theme-muted">
                           Direct GitHub releases update channel (fafaidot/Prism-Soundboard)
@@ -1809,7 +1808,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </div>
                               <p className="text-[11px] text-theme-muted">
                                 {downloadProgressPercent >= 100
-                                  ? 'Launching installer and updating Prism Soundboard...'
+                                  ? 'Launching installer and updating PRISM...'
                                   : 'Downloading directly in background — the installer will launch automatically.'}
                               </p>
                             </div>
@@ -1857,7 +1856,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   ? updateResult.error
                                   : updateResult.message
                                   ? updateResult.message
-                                  : `Prism Soundboard v${updateResult.currentVersion} is currently the latest release.`}
+                                  : `PRISM v${updateResult.currentVersion} is currently the latest release.`}
                               </p>
                             </div>
                           </div>
@@ -1908,7 +1907,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Clean Footer Bar */}
           <footer className="h-16 px-8 border-t border-white/[0.08] flex items-center justify-between frosted-modal-chrome bg-white/[0.025] shrink-0">
             <div className="flex items-center gap-2 text-[11.5px] text-theme-muted">
-              <span>Prism Soundboard v1.6.2</span>
+              <span>PRISM v1.7.0</span>
               <span>•</span>
               <button
                 type="button"

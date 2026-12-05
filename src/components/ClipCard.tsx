@@ -1,6 +1,16 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { VideoClipItem } from '../types';
-import { Star, MoreVertical, FolderOpen, Edit2, Music, Trash2, Scissors } from 'lucide-react';
+import {
+  Star,
+  MoreHorizontal,
+  FolderOpen,
+  Edit2,
+  Music,
+  Trash2,
+  Scissors,
+  Copy,
+  Check,
+} from 'lucide-react';
 
 interface ClipCardProps {
   clip: VideoClipItem;
@@ -8,6 +18,7 @@ interface ClipCardProps {
   onClick: () => void;
   onToggleFavorite: () => void;
   onOpenFolder: () => void;
+  onCopyFile?: () => Promise<boolean>;
   onRename: (newTitle: string) => void;
   onExtractToSoundboard: () => void;
   onTrim: () => void;
@@ -19,50 +30,85 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   onClick,
   onToggleFavorite,
   onOpenFolder,
+  onCopyFile,
   onRename,
   onExtractToSoundboard,
   onTrim,
   onDelete,
 }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const [playbackPct, setPlaybackPct] = useState(0);
+  const [liveTime, setLiveTime] = useState<number | null>(null);
   const [showMenu, setShowMenu] = useState(false);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleInput, setTitleInput] = useState(clip.title);
+  const [justCopied, setJustCopied] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
+  useEffect(() => {
+    setTitleInput(clip.title);
+  }, [clip.title]);
+
   const formatDuration = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
+    const safe = Math.max(0, sec || 0);
+    const m = Math.floor(safe / 60);
+    const s = Math.floor(safe % 60);
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
   const formatSize = (bytes: number) => {
-    if (!bytes) return '14.8 MB';
+    if (!bytes) return '—';
     const mb = bytes / (1024 * 1024);
     return `${mb.toFixed(1)} MB`;
   };
 
-  const formatDay = (timestamp: number) => {
+  const formatDate = (timestamp: number) => {
     if (!timestamp) return 'Today';
     const d = new Date(timestamp);
     const now = new Date();
     const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
-    if (diffDays === 0) return 'Today';
+    if (diffDays === 0) {
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
     if (diffDays === 1) return 'Yesterday';
-    return d.toLocaleDateString(undefined, { weekday: 'short' });
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   };
 
+  const resolutionLabel = clip.height
+    ? `${clip.height >= 2160 ? '4K' : clip.height >= 1440 ? '1440p' : clip.height >= 1080 ? '1080p' : `${clip.height}p`}${clip.fps ? ` ${clip.fps}` : ''}`
+    : null;
+
+  // Smooth auto-play on hover; pause & reset cleanly on leave (never scrubs with cursor)
   useEffect(() => {
-    if (videoRef.current) {
-      if (isHovered) {
-        videoRef.current.currentTime = 0;
-        videoRef.current.play().catch(() => {});
-      } else {
-        videoRef.current.pause();
-        videoRef.current.currentTime = 0;
-      }
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (isHovered) {
+      vid.currentTime = 0;
+      vid.play().catch(() => {});
+    } else {
+      vid.pause();
+      vid.currentTime = 0;
+      setPlaybackPct(0);
+      setLiveTime(null);
     }
   }, [isHovered]);
+
+  const handleTimeUpdate = () => {
+    const vid = videoRef.current;
+    if (!vid || !vid.duration || !isFinite(vid.duration) || !isHovered) return;
+    setPlaybackPct((vid.currentTime / vid.duration) * 100);
+    setLiveTime(vid.currentTime);
+  };
+
+  const handleCopy = async (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!onCopyFile) return;
+    const ok = await onCopyFile();
+    if (ok) {
+      setJustCopied(true);
+      setTimeout(() => setJustCopied(false), 1600);
+    }
+  };
 
   const handleSaveTitle = () => {
     setIsEditingTitle(false);
@@ -74,7 +120,7 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   };
 
   return (
-    <div
+    <article
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => {
         setIsHovered(false);
@@ -84,50 +130,94 @@ export const ClipCard: React.FC<ClipCardProps> = ({
         e.preventDefault();
         setShowMenu(true);
       }}
-      className="group relative bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-white/[0.16] backdrop-blur-md shadow-xs rounded-xl overflow-hidden flex flex-col transition-colors select-none"
+      className="frosted-card group relative bg-white/[0.025] hover:bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.15] rounded-2xl overflow-visible flex flex-col transition-all duration-200 select-none"
     >
-      {/* 16:9 Video Canvas */}
+      {/* 16:9 Clean Video Preview Frame */}
       <div
         onClick={onClick}
-        className="relative w-full aspect-video bg-[#0e1219] cursor-pointer overflow-hidden"
+        className="relative w-full aspect-video bg-black rounded-t-2xl cursor-pointer overflow-hidden"
       >
         <video
           ref={videoRef}
-          src={clip.filePath ? `file://${clip.filePath.replace(/\\/g, '/')}` : undefined}
+          src={clip.filePath ? `file:///${clip.filePath.replace(/\\/g, '/')}` : undefined}
           muted
           loop
           playsInline
           preload="metadata"
-          className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-200"
+          onTimeUpdate={handleTimeUpdate}
+          className="w-full h-full object-cover"
         />
 
-        {/* Favorite Star Button */}
-        {(isHovered || clip.isFavorite) && (
+        {/* Subtle bottom scrim so overlays sit naturally without clunky black boxes */}
+        <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/25 to-transparent pointer-events-none" />
+
+        {/* Top-right Floating Actions */}
+        <div
+          className={`absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 transition-opacity duration-150 ${
+            isHovered || clip.isFavorite || justCopied ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          {onCopyFile && isHovered && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              title="Copy file (Ctrl+V in Discord)"
+              className={`h-7 px-2 rounded-lg bg-black/60 backdrop-blur-md border border-white/[0.12] flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                justCopied ? 'text-emerald-400 border-emerald-400/40' : 'text-slate-100 hover:bg-black/80'
+              }`}
+            >
+              {justCopied ? <Check size={11} /> : <Copy size={11} />}
+              <span>{justCopied ? 'Copied' : 'Copy'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onToggleFavorite();
             }}
-            title={clip.isFavorite ? 'Remove favorite' : 'Add to favorites'}
-            className="absolute top-2 right-2 z-20 w-6 h-6 rounded-md bg-black/75 backdrop-blur-xs flex items-center justify-center text-slate-300 hover:text-amber-400 transition-colors"
+            title={clip.isFavorite ? 'Remove favorite' : 'Favorite'}
+            className="w-7 h-7 rounded-lg bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/[0.12] flex items-center justify-center text-slate-200 hover:text-amber-400 transition-colors cursor-pointer"
           >
             <Star
               size={12}
               className={clip.isFavorite ? 'fill-amber-400 text-amber-400' : ''}
             />
           </button>
-        )}
+        </div>
 
-        {/* Duration badge */}
-        <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-xs text-[10px] font-mono text-slate-300 font-medium tabular-nums">
-          {formatDuration(clip.duration)}
+        {/* Bottom Metadata Overlay (Integrated cleanly over scrim) */}
+        <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between pointer-events-none">
+          {resolutionLabel ? (
+            <span className="text-[10px] font-mono text-white/75 tracking-tight tabular-nums">
+              {resolutionLabel}
+            </span>
+          ) : (
+            <span />
+          )}
+
+          <span className="px-1.5 py-0.5 rounded-md bg-black/55 backdrop-blur-sm text-[10.5px] font-mono text-white/95 font-medium tabular-nums">
+            {liveTime !== null ? formatDuration(liveTime) : formatDuration(clip.duration)}
+          </span>
+        </div>
+
+        {/* Smooth Real-Time Playback Progress Line (follows actual video time, never cursor) */}
+        <div
+          className={`absolute bottom-0 left-0 right-0 h-[2px] bg-white/10 transition-opacity duration-150 pointer-events-none ${
+            isHovered ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          <div
+            className="h-full bg-white/90 transition-[width] duration-100 ease-linear"
+            style={{ width: `${playbackPct}%` }}
+          />
         </div>
       </div>
 
-      {/* Metadata Footer */}
-      <div className="p-3 flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2">
+      {/* Sleek Compact Footer */}
+      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
           {isEditingTitle ? (
             <input
               type="text"
@@ -142,79 +232,65 @@ export const ClipCard: React.FC<ClipCardProps> = ({
                   setTitleInput(clip.title);
                 }
               }}
-              className="flex-1 bg-white/[0.06] text-white text-[12px] font-medium px-2 py-0.5 rounded outline-none border border-accent"
+              className="w-full bg-black/50 text-white text-[12.5px] font-medium px-2 py-0.5 rounded-md outline-none border border-accent"
             />
           ) : (
             <h3
               onClick={onClick}
               title={clip.title}
-              className="text-[12px] font-medium text-slate-200 truncate cursor-pointer hover:text-white transition-colors"
+              className="text-[12.5px] font-medium text-slate-100 truncate cursor-pointer hover:text-white transition-colors leading-snug"
             >
               {clip.title}
             </h3>
           )}
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowMenu(!showMenu);
-            }}
-            className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-white/[0.06] transition-colors cursor-pointer"
-          >
-            <MoreVertical size={13} />
-          </button>
+          <div className="flex items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 tabular-nums">
+            <span>{formatDate(clip.dateAdded)}</span>
+            <span className="font-mono text-[10.5px] text-slate-500/80">{formatSize(clip.fileSize)}</span>
+          </div>
         </div>
 
-        {/* Subtitle row */}
-        <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium tabular-nums">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-          <span>Local</span>
-          <span>·</span>
-          <span>{formatSize(clip.fileSize)}</span>
-          <span>·</span>
-          <span>{formatDay(clip.dateAdded)}</span>
-        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowMenu(!showMenu);
+          }}
+          aria-label="Clip options"
+          className="text-slate-500 hover:text-white w-7 h-7 rounded-lg hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+        >
+          <MoreHorizontal size={15} />
+        </button>
       </div>
 
       {/* Context Menu Popup */}
       {showMenu && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-2 bottom-12 w-44 rounded-lg frosted-dropdown bg-[#0e1219]/50 backdrop-blur-2xl border border-white/[0.14] p-1 shadow-xl z-50 flex flex-col gap-0.5 text-[11.5px]"
+          className="absolute right-2.5 bottom-12 w-44 rounded-xl frosted-dropdown bg-[#0b0d12]/95 backdrop-blur-2xl border border-white/[0.12] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5 text-[12px]"
         >
+          {onCopyFile && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowMenu(false);
+                handleCopy();
+              }}
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.07] hover:text-white cursor-pointer text-left"
+            >
+              <Copy size={13} className="text-accent" />
+              <span>Copy file</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
               setShowMenu(false);
-              onOpenFolder();
+              onTrim();
             }}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.07] hover:text-white cursor-pointer text-left"
           >
-            <FolderOpen size={13} className="text-accent" />
-            <span>Open in folder</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowMenu(false);
-              setIsEditingTitle(true);
-            }}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-white/[0.06] hover:text-white cursor-pointer"
-          >
-            <Edit2 size={13} className="text-accent" />
-            <span>Rename</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowMenu(false);
-              onToggleFavorite();
-            }}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-white/[0.06] hover:text-white cursor-pointer"
-          >
-            <Star size={13} className="text-amber-400" />
-            <span>{clip.isFavorite ? 'Remove favorite' : 'Favorite'}</span>
+            <Scissors size={13} className="text-accent" />
+            <span>Trim clip</span>
           </button>
           <button
             type="button"
@@ -222,36 +298,47 @@ export const ClipCard: React.FC<ClipCardProps> = ({
               setShowMenu(false);
               onExtractToSoundboard();
             }}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.07] hover:text-white cursor-pointer text-left"
           >
             <Music size={13} className="text-accent" />
-            <span>Extract audio</span>
+            <span>Extract sound</span>
           </button>
           <button
             type="button"
             onClick={() => {
               setShowMenu(false);
-              onTrim();
+              onOpenFolder();
             }}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.07] hover:text-white cursor-pointer text-left"
           >
-            <Scissors size={13} className="text-accent" />
-            <span>Trim clip</span>
+            <FolderOpen size={13} className="text-slate-400" />
+            <span>Show in folder</span>
           </button>
-          <div className="my-0.5 border-t border-white/[0.08]" />
+          <button
+            type="button"
+            onClick={() => {
+              setShowMenu(false);
+              setIsEditingTitle(true);
+            }}
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.07] hover:text-white cursor-pointer text-left"
+          >
+            <Edit2 size={13} className="text-slate-400" />
+            <span>Rename</span>
+          </button>
+          <div className="my-1 border-t border-white/[0.08]" />
           <button
             type="button"
             onClick={() => {
               setShowMenu(false);
               onDelete();
             }}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 cursor-pointer text-left"
           >
             <Trash2 size={13} />
-            <span>Delete video</span>
+            <span>Delete clip</span>
           </button>
         </div>
       )}
-    </div>
+    </article>
   );
 };

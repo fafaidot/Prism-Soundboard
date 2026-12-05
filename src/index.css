@@ -1,46 +1,51 @@
 @import "tailwindcss";
 
 :root {
-  --accent-color: #38bdf8;
-  --accent-hover: #0ea5e9;
-  --accent-soft: rgba(56, 189, 248, 0.12);
+  --accent-color: #f4f4f5;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(244, 244, 245, 0.12);
+  --accent-contrast: #0b0b0d;
 
-  --theme-bg-app: #090b10;
-  --theme-bg-surface: #0e1219;
-  --theme-bg-card: #131822;
-  --theme-bg-card-hover: #18202d;
-  --theme-bg-card-selected: #122538;
-  --theme-bg-sidebar: #0c1017;
-  --theme-bg-header: #090b10;
-  --theme-bg-input: #0e1219;
+  --theme-bg-app: #0b0b0d;
+  --theme-bg-surface: #121215;
+  --theme-bg-card: #161619;
+  --theme-bg-card-hover: #1c1c20;
+  --theme-bg-card-selected: #222227;
+  --theme-bg-sidebar: #0b0b0d;
+  --theme-bg-header: #0b0b0d;
+  --theme-bg-input: #18181c;
 
   --theme-border: rgba(255, 255, 255, 0.08);
-  --theme-border-hover: rgba(255, 255, 255, 0.14);
-  --theme-border-highlight: #38bdf8;
+  --theme-border-hover: rgba(255, 255, 255, 0.16);
+  --theme-border-highlight: #f4f4f5;
 
-  --theme-text-primary: #f8fafc;
-  --theme-text-secondary: #94a3b8;
-  --theme-text-muted: #64748b;
+  --theme-text-primary: #f4f4f5;
+  --theme-text-secondary: #a1a1aa;
+  --theme-text-muted: #71717a;
 }
 
 .bg-accent {
-  background-color: var(--accent-color, #38bdf8) !important;
+  background-color: var(--accent-color, #f4f4f5) !important;
 }
 
 .bg-accent-soft {
-  background-color: var(--accent-soft, rgba(56, 189, 248, 0.12)) !important;
+  background-color: var(--accent-soft, rgba(244, 244, 245, 0.12)) !important;
 }
 
 .text-accent {
-  color: var(--accent-color, #38bdf8) !important;
+  color: var(--accent-color, #f4f4f5) !important;
+}
+
+.text-accent-contrast {
+  color: var(--accent-contrast, #0b0b0d) !important;
 }
 
 .border-accent {
-  border-color: var(--accent-color, #38bdf8) !important;
+  border-color: var(--accent-color, #f4f4f5) !important;
 }
 
 .ring-accent {
-  --tw-ring-color: var(--accent-color, #38bdf8) !important;
+  --tw-ring-color: var(--accent-color, #f4f4f5) !important;
 }
 
 /* Theme background & border utilities */
@@ -199,77 +204,76 @@ html.is-overlay, html.is-overlay body, body.is-overlay {
   background-color: transparent !important;
 }
 
-/* User preference: Disable frosted glass effects */
-html.no-frosted-glass *,
-html.no-frosted-glass *::before,
-html.no-frosted-glass *::after {
+/* Solid matte carbon surfaces — frosted glass removed across the app */
+*,
+*::before,
+*::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-html.no-frosted-glass .ambient-glow {
+.ambient-glow {
   display: none !important;
 }
 
-html.no-frosted-glass body {
-  background-color: #090b10 !important;
+body {
+  background-color: #0b0b0d !important;
 }
 
-html.no-frosted-glass aside {
-  background-color: #0c1017 !important;
+aside {
+  background-color: #101013;
 }
 
-html.no-frosted-glass .frosted-bottom-pill {
-  background-color: #0e1219 !important;
+.frosted-bottom-pill {
+  background-color: #121215 !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55) !important;
+}
+
+.frosted-card {
+  background-color: #161619 !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5) !important;
 }
 
-html.no-frosted-glass .frosted-card {
-  background-color: #0e1219 !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
-}
-
-html.no-frosted-glass .frosted-card:hover {
-  background-color: #131822 !important;
+.frosted-card:hover {
+  background-color: #1c1c20 !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
 }
 
-html.no-frosted-glass .frosted-workspace {
-  background-color: #090b10 !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+.frosted-workspace {
+  background-color: #0b0b0d !important;
 }
 
-html.no-frosted-glass .is-overlay,
-html.no-frosted-glass .frosted-hud,
-html.no-frosted-glass [data-hud-pod="true"] {
-  background: #090b10 !important;
-  background-color: #090b10 !important;
+.is-overlay,
+.frosted-hud,
+[data-hud-pod="true"] {
+  background: #0b0b0d !important;
+  background-color: #0b0b0d !important;
 }
 
-html.no-frosted-glass .frosted-backdrop {
+.frosted-backdrop {
   background-color: rgba(0, 0, 0, 0.78) !important;
 }
 
-html.no-frosted-glass .frosted-modal {
-  background: #0e1219 !important;
-  background-color: #0e1219 !important;
+.frosted-modal {
+  background: #121215 !important;
+  background-color: #121215 !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75) !important;
 }
 
-html.no-frosted-glass .frosted-modal-chrome {
-  background-color: #0c1017 !important;
+.frosted-modal-chrome {
+  background-color: #0e0e11 !important;
 }
 
-html.no-frosted-glass .frosted-modal-panel {
-  background-color: #131822 !important;
+.frosted-modal-panel {
+  background-color: #161619 !important;
   box-shadow: none !important;
 }
 
-html.no-frosted-glass .frosted-dropdown {
-  background: #131822 !important;
-  background-color: #131822 !important;
+.frosted-dropdown {
+  background: #161619 !important;
+  background-color: #161619 !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7) !important;
 }

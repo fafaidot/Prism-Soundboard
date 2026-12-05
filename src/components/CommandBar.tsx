@@ -9,6 +9,7 @@ import {
   Check,
   Plus,
   Video,
+  Settings,
 } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 
@@ -59,9 +60,8 @@ interface CommandBarProps {
 export const CommandBar: React.FC<CommandBarProps> = ({
   searchQuery,
   onSearchChange,
-  activeFilter,
-  onFilterChange,
   onStopAll,
+  hasActiveSounds,
   isStopAllActive = false,
   panicHotkey,
   hearMyself,
@@ -71,137 +71,141 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   onStartRecord,
   onChangeRecordDuration,
   onOpenYouTubeSearch,
+  onOpenSettings,
   activeView = 'sounds',
+  onChangeView,
 }) => {
   const [showDurationMenu, setShowDurationMenu] = useState(false);
   const isVideoTab = activeView === 'clips';
 
   return (
-    <div className="h-13 px-6 bg-[#090b10]/45 backdrop-blur-xl border-b border-white/[0.08] flex items-center justify-between gap-4 select-none relative z-30 transition-colors duration-150">
-      {/* Left: Search Bar & Segmented Filter Tabs */}
-      <div className="flex items-center gap-3 flex-1 max-w-xl">
+    <div className="h-14 px-5 bg-black/25 border-b border-white/[0.08] flex items-center justify-between gap-4 select-none relative z-30">
+      {/* Left: Sounds / Video Segmented Control + Search */}
+      <div className="flex items-center gap-3 flex-1 min-w-0">
+        <div
+          role="tablist"
+          aria-label="Primary view"
+          className="flex items-center bg-white/[0.04] p-0.5 rounded-lg border border-white/[0.09] shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isVideoTab}
+            onClick={() => onChangeView && onChangeView('sounds')}
+            className={`px-3 py-1.5 rounded-md text-[12px] transition-colors cursor-pointer ${
+              !isVideoTab
+                ? 'bg-white/[0.14] text-white font-medium'
+                : 'text-slate-400 hover:text-slate-200 font-normal'
+            }`}
+          >
+            Sounds
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isVideoTab}
+            onClick={() => onChangeView && onChangeView('clips')}
+            className={`px-3 py-1.5 rounded-md text-[12px] transition-colors cursor-pointer ${
+              isVideoTab
+                ? 'bg-white/[0.14] text-white font-medium'
+                : 'text-slate-400 hover:text-slate-200 font-normal'
+            }`}
+          >
+            Video
+          </button>
+        </div>
+
         <div className="relative flex items-center flex-1 max-w-xs">
-          <Search size={13} className="absolute left-3 text-slate-400 pointer-events-none" />
+          <Search size={14} className="absolute left-3 text-slate-400 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search sounds, tags..."
-            className="w-full h-8 pl-8 pr-7 text-[12px] rounded-lg bg-white/[0.04] border border-white/[0.08] text-white placeholder-slate-500 focus:outline-none focus:border-accent transition-colors"
+            placeholder={isVideoTab ? 'Search videos...' : 'Search sounds...'}
+            className="w-full h-8.5 pl-9 pr-7 text-[12.5px] rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-100 placeholder-slate-400 focus:outline-none focus:border-white/[0.25] transition-colors"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
+              aria-label="Clear search"
               className="absolute right-2.5 text-slate-400 hover:text-white cursor-pointer"
             >
-              <X size={12} />
+              <X size={13} />
             </button>
           )}
         </div>
-
-        {/* Filter Tabs */}
-        <div className="flex items-center bg-white/[0.03] p-0.5 rounded-lg border border-white/[0.08]">
-          <button
-            type="button"
-            onClick={() => onFilterChange('all')}
-            className={`px-3 py-1 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
-              activeFilter === 'all'
-                ? 'bg-white/[0.12] text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            All
-          </button>
-          <button
-            type="button"
-            onClick={() => onFilterChange('favorites')}
-            className={`px-3 py-1 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
-              activeFilter === 'favorites'
-                ? 'bg-white/[0.12] text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Favorites
-          </button>
-          <button
-            type="button"
-            onClick={() => onFilterChange('youtube')}
-            className={`px-3 py-1 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
-              activeFilter === 'youtube'
-                ? 'bg-white/[0.12] text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            YouTube
-          </button>
-        </div>
       </div>
 
-      {/* Right: Panic Button, Hear Myself, Buffer Clip, Add Sound */}
-      <div className="flex items-center gap-2">
-        {/* Panic / Stop All Button */}
-        <Tooltip content={`Stop all audio [${panicHotkey}]`}>
+      {/* Right: Stop, Monitor, Clip 5s, Add sound (Primary Accent), Settings */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {/* Stop */}
+        <Tooltip content={`Stop all audio (${panicHotkey})`}>
           <button
             type="button"
             onClick={onStopAll}
-            className={`h-8 px-2.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer border ${
+            aria-label="Stop all audio"
+            className={`w-8.5 h-8.5 rounded-lg flex items-center justify-center transition-colors cursor-pointer border ${
               isStopAllActive
-                ? 'bg-rose-600 border-rose-500 text-white'
-                : 'bg-white/[0.03] hover:bg-rose-500/15 border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300'
+                ? 'bg-rose-600/90 border-rose-500 text-white'
+                : hasActiveSounds
+                ? 'bg-white/[0.07] hover:bg-rose-500/15 border-white/[0.12] hover:border-rose-500/40 text-white hover:text-rose-300'
+                : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.08] text-slate-400 hover:text-white'
             }`}
           >
-            <Square size={11} className="fill-current" />
-            <span className="text-[11px] font-medium">Stop</span>
+            <Square size={12} className="fill-current" />
           </button>
         </Tooltip>
 
-        {/* Hear Myself / Monitor Button */}
+        {/* Monitor (Headphones) */}
         <Tooltip content={hearMyself ? 'Mic monitor: On' : 'Mic monitor: Off'}>
           <button
             type="button"
             onClick={onToggleHearMyself}
-            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer border ${
+            aria-label="Toggle mic monitor"
+            aria-pressed={hearMyself}
+            className={`w-8.5 h-8.5 rounded-lg flex items-center justify-center transition-colors cursor-pointer border ${
               hearMyself
-                ? 'bg-accent/15 border-accent/40 text-accent'
-                : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.08] text-slate-400 hover:text-white'
+                ? 'bg-white/[0.14] border-white/[0.24] text-white'
+                : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.08] text-slate-400 hover:text-white'
             }`}
           >
             <Headphones size={14} />
           </button>
         </Tooltip>
 
-        {/* Quick Clip Buffer Selector */}
-        <div className="relative">
-          <div className="flex items-center h-8 rounded-lg bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.16] text-slate-300 hover:text-white transition-colors overflow-hidden">
-            <button
-              type="button"
-              onClick={() => onStartRecord && onStartRecord()}
-              className="flex items-center gap-1.5 px-2.5 h-full hover:bg-white/[0.05] cursor-pointer text-[11px] font-medium"
-              title={isVideoTab ? `Capture replay video [${recordHotkey}]` : `Capture sound clip [${recordHotkey}]`}
+        {/* Clip 5s / Video 30s (Quiet neutral button with duration menu) */}
+        <div className="relative flex items-center">
+          <div className="flex items-center h-8.5 rounded-lg bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.15] transition-colors overflow-hidden">
+            <Tooltip
+              content={
+                isVideoTab
+                  ? `Save ${recordDuration}s video clip (${recordHotkey})`
+                  : `Capture ${recordDuration}s audio clip (${recordHotkey})`
+              }
             >
-              {isVideoTab ? (
-                <Video size={13} className="text-accent" />
-              ) : (
-                <Scissors size={13} className="text-accent" />
-              )}
-              <span>{isVideoTab ? 'Video' : 'Clip'} {recordDuration}s</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onStartRecord && onStartRecord()}
+                className="flex items-center gap-1.5 px-2.5 h-full text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer text-[12px] font-medium"
+              >
+                {isVideoTab ? <Video size={13} className="text-slate-400" /> : <Scissors size={13} className="text-slate-400" />}
+                <span className="tabular-nums">{isVideoTab ? `Video ${recordDuration}s` : `Clip ${recordDuration}s`}</span>
+              </button>
+            </Tooltip>
             <button
               type="button"
               onClick={() => setShowDurationMenu(!showDurationMenu)}
-              className="px-1.5 h-full border-l border-white/[0.08] hover:bg-white/[0.05] cursor-pointer flex items-center justify-center text-slate-400 hover:text-white"
+              aria-label="Change clip duration"
+              className="px-1.5 h-full border-l border-white/[0.08] hover:bg-white/[0.06] cursor-pointer flex items-center justify-center text-slate-400 hover:text-white transition-colors"
             >
               <ChevronDown size={11} />
             </button>
           </div>
 
           {showDurationMenu && (
-            <div className="absolute right-0 top-10 w-40 rounded-xl frosted-dropdown bg-[#0e1219]/50 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
-              <span className="px-2.5 py-1 text-[10px] font-medium text-slate-400">
-                {isVideoTab ? 'Video buffer length' : 'Audio buffer length'}
-              </span>
-              {(isVideoTab ? [15, 30, 45, 60] : [5, 15, 30, 60]).map((dur) => (
+            <div className="absolute right-0 top-10 w-36 rounded-xl frosted-dropdown bg-[#0e1219]/95 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
+              {(isVideoTab ? [15, 30, 60, 120] : [5, 15, 30, 60]).map((dur) => (
                 <button
                   key={dur}
                   type="button"
@@ -209,29 +213,41 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                     onChangeRecordDuration && onChangeRecordDuration(dur);
                     setShowDurationMenu(false);
                   }}
-                  className={`w-full flex items-center justify-between px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition-colors ${
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[12px] cursor-pointer transition-colors ${
                     recordDuration === dur
-                      ? 'text-accent font-semibold'
+                      ? 'bg-white/[0.1] text-white font-medium'
                       : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
-                  <span>{dur} seconds</span>
-                  {recordDuration === dur && <Check size={12} className="text-accent" />}
+                  <span className="font-mono tabular-nums">{dur}s</span>
+                  {recordDuration === dur && <Check size={12} className="text-white" />}
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* Add Sound Primary Button */}
+        {/* Primary Action: Add sound (Accent #1) */}
         <button
           type="button"
           onClick={onOpenYouTubeSearch}
-          className="h-8 px-3 rounded-lg bg-accent text-slate-950 font-medium text-[11.5px] hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+          className="h-8.5 px-3.5 rounded-lg bg-accent text-slate-950 font-semibold text-[12.5px] hover:brightness-110 active:scale-[0.98] flex items-center gap-1.5 transition-all cursor-pointer ml-1"
         >
-          <Plus size={14} strokeWidth={2.5} />
+          <Plus size={15} strokeWidth={2.5} />
           <span>Add sound</span>
         </button>
+
+        {/* Settings (Last icon on the right) */}
+        <Tooltip content="Settings">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Settings"
+            className="w-8.5 h-8.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer ml-0.5"
+          >
+            <Settings size={15} />
+          </button>
+        </Tooltip>
       </div>
     </div>
   );

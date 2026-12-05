@@ -68,7 +68,7 @@ export interface AudioSettings {
   startInTray?: boolean;
   githubRepo?: string; // Optional custom GitHub repository "owner/repo" for update checks
   sortBy?: 'newest' | 'oldest' | 'alphabetical' | 'most_played' | 'duration';
-  activeFilter?: 'all' | 'clips' | 'youtube' | 'favorites';
+  activeFilter?: 'all' | 'clips' | 'youtube' | 'favorites' | 'audio';
   storageLocation?: string; // Unified root folder, e.g. "D:\Prism" -> contains /Sounds and /Videos
   enableFrostedGlass?: boolean; // Translucent frosted glass and Windows 11 acrylic effects (default: true)
   remoteControlEnabled?: boolean; // Enable local Wi-Fi mobile remote server
@@ -285,7 +285,25 @@ export interface SoundboardAPI {
   sendIpcCommand?: (channel: string, data?: any) => void;
   onIpcCommand?: (channel: string, callback: (data: any) => void) => () => void;
 
-  // Video Clips & Storage APIs
+  // Video Clips & Native GPU Replay Engine APIs
+  replayStart?: (durationSeconds?: number) => Promise<boolean>;
+  replayStop?: () => Promise<boolean>;
+  replaySetDuration?: (durationSeconds: number) => Promise<boolean>;
+  replaySaveClip?: (options?: { title?: string; durationSeconds?: number; game?: string }) => Promise<{ success: boolean; clip?: VideoClipItem; error?: string }>;
+  replaySaveAudioClip?: (options?: { durationSeconds?: number; title?: string }) => Promise<{ success: boolean; filePath?: string; audioData?: string; duration?: number; title?: string; error?: string }>;
+  replayGetStatus?: () => Promise<{
+    active: boolean;
+    encoder: string;
+    captureBackend: string;
+    durationSeconds: number;
+    bufferedSeconds: number;
+    bufferBytes: number;
+    gopCount: number;
+    fps: number;
+    width: number;
+    height: number;
+    lastError: string | null;
+  }>;
   loadVideoClips?: () => Promise<VideoClipItem[]>;
   saveVideoClips?: (clips: VideoClipItem[]) => Promise<boolean>;
   saveRecordedVideoClip?: (data: { base64: string; duration: number; title?: string; game?: string; width?: number; height?: number }) => Promise<VideoClipItem>;
@@ -293,6 +311,7 @@ export interface SoundboardAPI {
   renameVideoClip?: (clipId: string, newTitle: string) => Promise<boolean>;
   toggleFavoriteVideoClip?: (clipId: string) => Promise<boolean>;
   showItemInFolder?: (filePath: string) => Promise<boolean>;
+  copyFileToClipboard?: (filePath: string) => Promise<boolean>;
   extractAudioFromVideoClip?: (clip: VideoClipItem) => Promise<SoundItem | null>;
   trimVideoClip?: (data: { clipId: string; startSec: number; endSec: number; saveAsNew: boolean }) => Promise<VideoClipItem | null>;
   getStorageDirectories?: () => Promise<{ root: string; sounds: string; videos: string }>;

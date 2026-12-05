@@ -4,6 +4,7 @@ const https = require('https');
 const AdmZip = require('adm-zip');
 const { RemoteServer } = require('./remoteServer.cjs');
 const { TunnelManager } = require('./tunnelManager.cjs');
+const { replayEngine } = require('./replayEngine.cjs');
 
 const remoteServer = new RemoteServer();
 const tunnelManager = new TunnelManager();
@@ -418,10 +419,30 @@ const APP_ICON_PATH = fs.existsSync(path.join(__dirname, '../icon.ico'))
   ? path.join(process.resourcesPath || '', 'app.asar/icon.ico')
   : path.join(__dirname, 'icon.ico');
 
+const APP_PNG_ICON_PATH = fs.existsSync(path.join(__dirname, '../src/assets/Prism.png'))
+  ? path.join(__dirname, '../src/assets/Prism.png')
+  : fs.existsSync(path.join(__dirname, '../dist/Prism.png'))
+  ? path.join(__dirname, '../dist/Prism.png')
+  : fs.existsSync(path.join(process.resourcesPath || '', 'app.asar/dist/Prism.png'))
+  ? path.join(process.resourcesPath || '', 'app.asar/dist/Prism.png')
+  : APP_ICON_PATH;
+
+function getAppNativeIcon() {
+  if (fs.existsSync(APP_PNG_ICON_PATH)) {
+    const img = nativeImage.createFromPath(APP_PNG_ICON_PATH);
+    if (!img.isEmpty()) return img;
+  }
+  if (fs.existsSync(APP_ICON_PATH)) {
+    const img = nativeImage.createFromPath(APP_ICON_PATH);
+    if (!img.isEmpty()) return img;
+  }
+  return null;
+}
+
 // Ensure consistent app name and Windows taskbar grouping
-app.setName('Prism Soundboard');
+app.setName('PRISM');
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.prism.soundboard');
+  app.setAppUserModelId('com.prism.app');
 }
 
 // Storage directories & Mainstream Storage Engine
@@ -513,6 +534,32 @@ function getYtDlpPath() {
   return 'yt-dlp';
 }
 
+// Locate WasapiCapture native dual-stream audio helper
+function getWasapiCapturePath() {
+  const localBin = path.join(__dirname, '../bin/WasapiCapture.exe');
+  if (fs.existsSync(localBin)) {
+    return localBin;
+  }
+  const appBin = path.join(process.resourcesPath || '', 'bin/WasapiCapture.exe');
+  if (fs.existsSync(appBin)) {
+    return appBin;
+  }
+  return null;
+}
+
+// Locate WgcCapture native Windows Graphics Capture (WGC + D3D11) helper
+function getWgcCapturePath() {
+  const localBin = path.join(__dirname, '../bin/WgcCapture.exe');
+  if (fs.existsSync(localBin)) {
+    return localBin;
+  }
+  const appBin = path.join(process.resourcesPath || '', 'bin/WgcCapture.exe');
+  if (fs.existsSync(appBin)) {
+    return appBin;
+  }
+  return null;
+}
+
 // Locate ffmpeg binary
 function getFfmpegPath() {
   const localBin = path.join(__dirname, '../bin/ffmpeg.exe');
@@ -553,9 +600,9 @@ function normalizeAccelerator(key) {
 }
 
 function createTray() {
-  // Create an elegant 16x16 tray icon programmatically if file doesn't exist
-  const trayIcon = fs.existsSync(APP_ICON_PATH)
-    ? nativeImage.createFromPath(APP_ICON_PATH).resize({ width: 16, height: 16 })
+  const baseIcon = getAppNativeIcon();
+  const trayIcon = baseIcon
+    ? baseIcon.resize({ width: 16, height: 16 })
     : nativeImage.createFromBuffer(
         Buffer.from(
           'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAP0lEQVR42mNkYPj/n4EAYCJGEwfV0cMwdgMhGg9gGE11cANgGrAZhA0wo7l3NMyGMwK/GbgkGEg1kN5OIEQDAAB20CHv8Z0T8AAAAABJRU5ErkJggg==',
@@ -564,11 +611,11 @@ function createTray() {
       );
 
   tray = new Tray(trayIcon);
-  tray.setToolTip('Prism Soundboard');
+  tray.setToolTip('PRISM');
 
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: 'Open Prism Soundboard',
+      label: 'Open PRISM',
       click: () => {
         if (mainWindow) {
           mainWindow.show();
@@ -615,6 +662,7 @@ function createTray() {
 }
 
 function createWindow() {
+  const windowIcon = getAppNativeIcon() || (fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined);
   mainWindow = new BrowserWindow({
     width: 1260,
     height: 840,
@@ -622,10 +670,9 @@ function createWindow() {
     minHeight: 640,
     frame: false,
     titleBarStyle: 'hidden',
-    backgroundColor: '#00000000',
-    backgroundMaterial: 'acrylic',
-    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
-    show: false,
+    backgroundColor: '#0b0b0d',
+    icon: windowIcon,
+    show: process.env.NODE_ENV === 'development' && !process.argv.includes('--hidden'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -636,6 +683,12 @@ function createWindow() {
       backgroundThrottling: false, // Prevents background sleeping / input freeze when gaming
     },
   });
+
+  if (windowIcon && process.platform === 'win32') {
+    try {
+      mainWindow.setIcon(windowIcon);
+    } catch (_) {}
+  }
 
   // Instantly invalidate and repaint when alt-tabbing or focusing from a game
   mainWindow.on('focus', () => {
@@ -669,7 +722,11 @@ function createWindow() {
     }
   });
 
-  mainWindow.once('ready-to-show', () => {
+  let initialRevealDone = false;
+  const revealInitialWindow = () => {
+    if (initialRevealDone || !mainWindow || mainWindow.isDestroyed()) return;
+    initialRevealDone = true;
+
     let shouldStartInTray = false;
     try {
       if (fs.existsSync(SETTINGS_FILE)) {
@@ -681,10 +738,16 @@ function createWindow() {
     } catch (err) {}
 
     // Check if app was launched with --hidden flag (common for boot auto-start)
-    if (process.argv.includes('--hidden') || shouldStartInTray) {
+    // In development (npm run dev), always show the window unless --hidden was explicitly passed
+    const isDevMode = process.env.NODE_ENV === 'development';
+    if (process.argv.includes('--hidden') || (shouldStartInTray && !isDevMode)) {
+      console.log('[MainWindow] Starting hidden in tray');
       mainWindow.hide();
     } else {
+      console.log('[MainWindow] Showing main window');
+      if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
+      mainWindow.focus();
     }
 
     // Automatic Startup Update Check (checks 3.5s after window shows)
@@ -696,6 +759,11 @@ function createWindow() {
         }
       } catch (e) {}
     }, 3500);
+  };
+
+  mainWindow.once('ready-to-show', revealInitialWindow);
+  mainWindow.webContents.once('did-finish-load', () => {
+    setTimeout(revealInitialWindow, 300);
   });
 
   mainWindow.on('close', (e) => {
@@ -824,6 +892,27 @@ public class CoreAudioHelper {
     startGlobalKeyHook();
     startVideosDirectoryWatcher();
     initRemoteServer().catch((err) => console.error('[RemoteServer] Init failed:', err));
+
+    // Configure Ombra-style native GPU replay engine
+    try {
+      const { screen } = require('electron');
+      const disp = screen.getPrimaryDisplay();
+      const physW = Math.round((disp?.size?.width || 1920) * (disp?.scaleFactor || 1));
+      const physH = Math.round((disp?.size?.height || 1080) * (disp?.scaleFactor || 1));
+      replayEngine.configure({
+        ffmpegPath: getFfmpegPath(),
+        wasapiPath: getWasapiCapturePath(),
+        wgcPath: getWgcCapturePath(),
+        width: physW,
+        height: physH,
+      });
+    } catch (e) {
+      replayEngine.configure({
+        ffmpegPath: getFfmpegPath(),
+        wasapiPath: getWasapiCapturePath(),
+        wgcPath: getWgcCapturePath(),
+      });
+    }
   });
 
   app.on('before-quit', () => {
@@ -833,6 +922,7 @@ public class CoreAudioHelper {
 
   app.on('will-quit', () => {
     storageManager.flushSync();
+    replayEngine.stop();
     tunnelManager.stop();
     remoteServer.stop();
     if (hookProcess) {
@@ -1003,22 +1093,21 @@ ipcMain.on('sync-toggle-pause-sound', (_event, soundId) => {
   }
 });
 
-function applyFrostedGlassSetting(enabled) {
-  const material = enabled ? 'acrylic' : 'none';
+function applyFrostedGlassSetting(_enabled) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     try {
       if (mainWindow.setBackgroundMaterial) {
-        mainWindow.setBackgroundMaterial(material);
+        mainWindow.setBackgroundMaterial('none');
       }
-      mainWindow.setBackgroundColor(enabled ? '#00000000' : '#090b10');
+      mainWindow.setBackgroundColor('#0b0b0d');
     } catch (e) {}
   }
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     try {
       if (overlayWindow.setBackgroundMaterial) {
-        overlayWindow.setBackgroundMaterial(material);
+        overlayWindow.setBackgroundMaterial('none');
       }
-      overlayWindow.setBackgroundColor(enabled ? '#00000000' : '#090b10');
+      overlayWindow.setBackgroundColor('#0b0b0d');
     } catch (e) {}
   }
 }
@@ -1168,7 +1257,7 @@ ipcMain.handle('export-soundboard-backup', async (event, liveSounds, liveClips) 
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
       title: 'Export Soundboard Backup',
       defaultPath: path.join(app.getPath('downloads'), defaultName),
-      filters: [{ name: 'Prism Soundboard Backup (*.prism)', extensions: ['prism'] }],
+      filters: [{ name: 'PRISM Backup (*.prism)', extensions: ['prism'] }],
     });
 
     if (canceled || !filePath) return false;
@@ -1714,35 +1803,38 @@ ipcMain.handle('import-audio-filepaths', async (_event, filePaths) => {
 // Save in-app recorded audio clip directly to soundboard library
 ipcMain.handle('save-recorded-audio', async (_event, { base64, duration, title }) => {
   try {
-    // Detect MIME type and extension from data URL header
-    const match = base64.match(/^data:audio\/([a-zA-Z0-9_-]+);base64,/);
+    ensureStorageDirectories();
+    // Detect MIME type and extension from data URL header (supports codec params like audio/webm;codecs=opus;base64,)
+    const headerEnd = base64.indexOf(';base64,');
+    const header = headerEnd !== -1 ? base64.slice(0, headerEnd).toLowerCase() : '';
     let ext = 'wav';
-    let mime = 'audio/wav';
-    if (match && match[1]) {
-      const type = match[1].toLowerCase();
-      if (type.includes('webm')) {
-        ext = 'webm';
-        mime = 'audio/webm';
-      } else if (type.includes('wav')) {
-        ext = 'wav';
-        mime = 'audio/wav';
-      }
+    if (header.includes('webm')) {
+      ext = 'webm';
+    } else if (header.includes('ogg')) {
+      ext = 'ogg';
+    } else if (header.includes('wav')) {
+      ext = 'wav';
     }
 
     const fileName = `clip_${Date.now()}.${ext}`;
     const destPath = path.join(AUDIO_DIR, fileName);
 
-    // Strip base64 data header if present
-    const cleanBase64 = base64.replace(/^data:audio\/[a-zA-Z0-9_-]+;base64,/, '');
+    // Strip base64 data header cleanly even when codec parameters are present
+    const cleanBase64 =
+      headerEnd !== -1
+        ? base64.substring(headerEnd + ';base64,'.length)
+        : base64.includes(',')
+        ? base64.substring(base64.lastIndexOf(',') + 1)
+        : base64;
     const buffer = Buffer.from(cleanBase64, 'base64');
     fs.writeFileSync(destPath, buffer);
 
-    const audioData = `data:${mime};base64,${buffer.toString('base64')}`;
     const savedTitle = title || `Recorded Clip ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
     remoteServer.broadcastToast(`Saved audio clip: ${savedTitle}`, 'success');
+    // Return empty audioData since filePath is saved on disk (avoids multi-MB base64 IPC & RAM bloat)
     return {
       filePath: destPath,
-      audioData,
+      audioData: '',
       duration: duration || 0,
       title: savedTitle,
     };
@@ -1897,7 +1989,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.6.2';
+    let currentVersion = '1.7.0';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -2158,6 +2250,135 @@ ipcMain.handle('save-video-clips', async (_event, clips) => {
   }
 });
 
+// Ombra-Style Native GPU Instant Replay IPC Handlers
+ipcMain.handle('replay-start', async (_event, durationSeconds) => {
+  try {
+    return await replayEngine.start(durationSeconds);
+  } catch (err) {
+    console.error('[ReplayEngine] replay-start error:', err);
+    return false;
+  }
+});
+
+ipcMain.handle('replay-stop', async () => {
+  replayEngine.stop();
+  return true;
+});
+
+ipcMain.handle('replay-set-duration', async (_event, durationSeconds) => {
+  replayEngine.setDuration(durationSeconds);
+  return true;
+});
+
+ipcMain.handle('replay-get-status', async () => {
+  return replayEngine.getStatus();
+});
+
+ipcMain.handle('replay-save-audio-clip', async (_event, { durationSeconds, title } = {}) => {
+  try {
+    ensureStorageDirectories();
+    const res = replayEngine.saveAudioClip({
+      audioDir: AUDIO_DIR,
+      durationSeconds: durationSeconds || 5,
+      title,
+    });
+    if (res.success) {
+      remoteServer.broadcastToast(`Saved audio clip: ${res.title}`, 'success');
+    }
+    return res;
+  } catch (err) {
+    console.error('[ReplayEngine] replay-save-audio-clip error:', err);
+    return { success: false, error: err.message || 'Failed to save audio clip.' };
+  }
+});
+
+ipcMain.handle('replay-save-clip', async (_event, { title, durationSeconds, game } = {}) => {
+  try {
+    ensureStorageDirectories();
+    const res = await replayEngine.saveClip({
+      videosDir: VIDEOS_DIR,
+      title,
+      durationSeconds,
+      game,
+    });
+    if (res.success && res.clip) {
+      const existingClips = storageManager.loadVideoClips();
+      const updated = [res.clip, ...existingClips];
+      storageManager.saveVideoClips(updated, true);
+      broadcastVideoClipsUpdate(updated);
+      remoteServer.broadcastToast(`Saved video clip: ${res.clip.title}`, 'success');
+    }
+    return res;
+  } catch (err) {
+    console.error('[ReplayEngine] replay-save-clip error:', err);
+    return { success: false, error: err.message || 'Failed to save clip.' };
+  }
+});
+
+ipcMain.handle('trim-video-clip', async (_event, { clipId, startSec, endSec, saveAsNew }) => {
+  try {
+    ensureStorageDirectories();
+    const clips = storageManager.loadVideoClips();
+    const target = clips.find((c) => c.id === clipId);
+    if (!target || !target.filePath || !fs.existsSync(target.filePath)) {
+      return null;
+    }
+
+    const newId = saveAsNew ? `clip_${Date.now()}` : target.id;
+    const tempOut = path.join(VIDEOS_DIR, `${newId}_trim_${Date.now()}.mp4`);
+    await replayEngine.trimClip({
+      inputPath: target.filePath,
+      outputPath: tempOut,
+      startSec: Math.max(0, Number(startSec) || 0),
+      endSec: Math.max(0.2, Number(endSec) || target.duration),
+    });
+
+    const trimmedDuration = Math.round(Math.max(0.2, endSec - startSec) * 10) / 10;
+
+    if (saveAsNew) {
+      const finalPath = path.join(VIDEOS_DIR, `${newId}.mp4`);
+      fs.renameSync(tempOut, finalPath);
+      const stats = fs.statSync(finalPath);
+      const newClip = {
+        ...target,
+        id: newId,
+        title: `${target.title} (Trimmed)`,
+        filePath: finalPath,
+        duration: trimmedDuration,
+        fileSize: stats.size,
+        dateAdded: Date.now(),
+      };
+      const updated = [newClip, ...clips];
+      storageManager.saveVideoClips(updated, true);
+      broadcastVideoClipsUpdate(updated);
+      return newClip;
+    } else {
+      const finalPath = target.filePath.replace(/\.[^.]+$/, '.mp4');
+      if (target.filePath !== finalPath && fs.existsSync(target.filePath)) {
+        try { fs.unlinkSync(target.filePath); } catch (_) {}
+      }
+      if (fs.existsSync(finalPath)) {
+        try { fs.unlinkSync(finalPath); } catch (_) {}
+      }
+      fs.renameSync(tempOut, finalPath);
+      const stats = fs.statSync(finalPath);
+      const updatedClip = {
+        ...target,
+        filePath: finalPath,
+        duration: trimmedDuration,
+        fileSize: stats.size,
+      };
+      const updated = clips.map((c) => (c.id === clipId ? updatedClip : c));
+      storageManager.saveVideoClips(updated, true);
+      broadcastVideoClipsUpdate(updated);
+      return updatedClip;
+    }
+  } catch (err) {
+    console.error('[ReplayEngine] trim-video-clip error:', err);
+    return null;
+  }
+});
+
 ipcMain.handle('save-recorded-video-clip', async (_event, { base64, duration, title, game, width, height }) => {
   try {
     ensureStorageDirectories();
@@ -2257,6 +2478,26 @@ ipcMain.handle('show-item-in-folder', async (_event, filePath) => {
     }
   } catch (e) {}
   return false;
+});
+
+// Copy video/audio file to Windows clipboard as CF_HDROP (paste directly into Discord / Explorer with Ctrl+V)
+ipcMain.handle('copy-file-to-clipboard', async (_event, filePath) => {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return false;
+    const escaped = filePath.replace(/'/g, "''");
+    await new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -LiteralPath '${escaped}'`],
+        { windowsHide: true, timeout: 4000 },
+        (err) => (err ? reject(err) : resolve())
+      );
+    });
+    return true;
+  } catch (err) {
+    console.warn('[Clipboard] Failed to copy file to clipboard:', err);
+    return false;
+  }
 });
 
 // Extract audio from video clip into a Soundboard button item

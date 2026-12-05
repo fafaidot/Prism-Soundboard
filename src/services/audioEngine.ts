@@ -57,7 +57,10 @@ class AudioEngine {
     return this.micStream;
   }
 
-  // Master Gain for all Soundboard clips (Affects sounds only, real-time live volume scaling)
+  // Public accessor for active system desktop audio stream (for videoClipper fallback if needed)
+  public getSystemDesktopStream(): MediaStream | null {
+    return this.systemDesktopStream;
+  }
   private soundsMasterGainNode: GainNode | null = null;
 
   // Unified Virtual Cable Mix Destination (Physical Voice + Soundboard Sounds)
@@ -68,16 +71,28 @@ class AudioEngine {
   private bufferSampleRate: number = 48000;
   private maxRollingSeconds: number = 65;
   private clipWorkletNode: AudioWorkletNode | null = null;
+  private clipWorkletSilentGain: GainNode | null = null;
   private clipProcessorNode: ScriptProcessorNode | null = null;
+  private clipProcessorSilentGain: GainNode | null = null;
   private clipMixGainNode: GainNode | null = null;
+  private micClipGainNode: GainNode | null = null;
+  private sysClipGainNode: GainNode | null = null;
   private systemDesktopStream: MediaStream | null = null;
   private systemDesktopSourceNode: MediaStreamAudioSourceNode | null = null;
+  private systemAudioRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private systemAudioAttachPromise: Promise<boolean> | null = null;
+  private workletRegisteredContexts: WeakSet<AudioContext> = new WeakSet();
+  private deviceChangeHandlerBound: (() => void) | null = null;
   private pendingClipRequests: Map<string, (data: { samples: Float32Array; sampleRate: number; duration: number; channels?: number }) => void> = new Map();
-  private fallbackRollingBuffer: Float32Array = new Float32Array(48000 * 15 * 2); // Stereo interleaved
+  private fallbackRollingBuffer: Float32Array | null = null; // Allocated lazily only if AudioWorklet fails
   private fallbackWriteIndex: number = 0;
   private fallbackTotalWritten: number = 0;
   private clipSetupPromise: Promise<void> | null = null;
   private clipSetupQueued: boolean = false;
+  private graphSetupPromise: Promise<void> | null = null;
+  private graphSetupQueued: boolean = false;
+  private lastGateTarget: number | null = null;
+  private lastCableVoiceTarget: number | null = null;
 
   // Dedicated AudioContext routed exclusively to CABLE Input hardware sink (Zero DOM audio element, zero headphone leak!)
   private cableCtx: AudioContext | null = null;
@@ -223,6 +238,17 @@ class AudioEngine {
 
       await this.setupAudioGraph();
       this.startMicMeterLoop();
+
+      // Auto-heal browser system loopback audio only when not using native WASAPI replay engine
+      if (navigator.mediaDevices && !this.deviceChangeHandlerBound && !window.soundboardAPI?.replaySaveAudioClip) {
+        this.deviceChangeHandlerBound = () => {
+          if (!this.isSystemAudioHealthy() && this.ctx && this.clipMixGainNode) {
+            console.log('[Prism Audio Engine] Audio devices changed and system loopback is unhealthy — re-attaching...');
+            this.attachSystemSoundCapture(this.ctx, 0.85).catch(console.warn);
+          }
+        };
+        navigator.mediaDevices.addEventListener('devicechange', this.deviceChangeHandlerBound);
+      }
     } catch (e) {
       console.warn('AudioEngine init notice:', e);
     }
@@ -231,15 +257,16 @@ class AudioEngine {
   public async updateSettings(newSettings: AudioSettings) {
     const prevInput = this.settings.inputDeviceId;
     const prevPrimary = this.settings.primaryDeviceId;
-    const prevRecordSource = this.settings.recordSource ?? 'screen';
     const prevHearMyself = this.settings.hearMyself;
     const prevMicVol = this.settings.micInputVolume;
     const prevSpkVol = this.settings.masterSpeakerVolume;
+    const prevPassThrough = this.settings.isMicPassThroughEnabled;
 
     this.settings = {
       ...this.settings,
       ...newSettings,
-      recordSource: newSettings.recordSource ?? this.settings.recordSource ?? 'screen',
+      // Always record both mic and screen audio (100% mic + screen)
+      recordSource: 'all',
     };
 
     const ctx = this.getAudioContext();
@@ -252,8 +279,8 @@ class AudioEngine {
       (ctx as any).setSinkId(this.settings.primaryDeviceId).catch(console.warn);
     }
 
-    // 1. Live Voice Input Volume
-    if (prevMicVol !== this.settings.micInputVolume) {
+    // 1. Live Voice Input Volume or Mic Pass-Through Toggle
+    if (prevMicVol !== this.settings.micInputVolume || prevPassThrough !== this.settings.isMicPassThroughEnabled) {
       this.setMicInputVolume(this.settings.micInputVolume ?? 100);
     }
 
@@ -278,8 +305,8 @@ class AudioEngine {
         this.settings.secondaryDeviceId = cableId;
       }
       await this.setupAudioGraph();
-    } else if (prevRecordSource !== this.settings.recordSource) {
-      await this.rebuildClipBuffer(ctx);
+    } else if (!window.soundboardAPI?.replaySaveAudioClip && !this.isSystemAudioHealthy()) {
+      await this.attachSystemSoundCapture(ctx, 0.85);
     }
   }
 
@@ -314,7 +341,7 @@ class AudioEngine {
     this.settings.masterSpeakerVolume = volume;
     this.settings.masterMicVolume = volume;
     if (!this.ctx) return;
-    const targetGain = Math.max(0, Math.min(1.0, volume / 100));
+    const targetGain = Math.max(0, Math.min(2.0, volume / 100));
     if (this.soundsMasterGainNode) {
       try {
         this.soundsMasterGainNode.gain.setValueAtTime(targetGain, this.ctx.currentTime);
@@ -334,7 +361,7 @@ class AudioEngine {
   public setMasterMicVolume(volume: number) {
     this.settings.masterMicVolume = volume;
     if (!this.ctx) return;
-    const targetGain = Math.max(0, Math.min(1.0, volume / 100));
+    const targetGain = Math.max(0, Math.min(2.0, volume / 100));
     this.activePlaybacks.forEach((playbacks) => {
       playbacks.forEach((p) => {
         try {
@@ -351,12 +378,17 @@ class AudioEngine {
     const vol = Math.max(0, Math.min(2.0, volume / 100));
 
     // A) Voice into Virtual Cable (Discord/Games)
-    const shouldVoicePass = !this.isLoopbackPrevented && !this.isVoiceMutedBySound;
+    const shouldVoicePass =
+      this.settings.isMicPassThroughEnabled !== false &&
+      !this.isLoopbackPrevented &&
+      !this.isVoiceMutedBySound;
     if (this.voiceToCableGain) {
       this.voiceToCableGain.gain.setValueAtTime(shouldVoicePass ? vol : 0.0, this.ctx.currentTime);
     }
     if (this.cableVoiceGainNode && this.cableCtx) {
-      this.cableVoiceGainNode.gain.setValueAtTime(shouldVoicePass ? vol : 0.0, this.cableCtx.currentTime);
+      const targetCableVol = shouldVoicePass ? vol : 0.0;
+      this.cableVoiceGainNode.gain.setValueAtTime(targetCableVol, this.cableCtx.currentTime);
+      this.lastCableVoiceTarget = targetCableVol;
     }
 
     // B) Headphone Monitor (Hear Myself -> ONLY audible when hearMyself is ON!)
@@ -371,11 +403,23 @@ class AudioEngine {
     }
   }
 
-  private isInitializingGraph = false;
+  public setupAudioGraph(): Promise<void> {
+    if (this.graphSetupPromise) {
+      this.graphSetupQueued = true;
+      return this.graphSetupPromise;
+    }
+    this.graphSetupPromise = (async () => {
+      do {
+        this.graphSetupQueued = false;
+        await this.setupAudioGraphInternal();
+      } while (this.graphSetupQueued);
+    })().finally(() => {
+      this.graphSetupPromise = null;
+    });
+    return this.graphSetupPromise;
+  }
 
-  public async setupAudioGraph() {
-    if (this.isInitializingGraph) return;
-    this.isInitializingGraph = true;
+  private async setupAudioGraphInternal() {
     try {
       const ctx = this.getAudioContext();
       if (ctx.state === 'suspended') {
@@ -646,9 +690,14 @@ class AudioEngine {
         try {
           this.cableVoiceSourceNode = this.cableCtx.createMediaStreamSource(this.micStream);
           this.cableVoiceGainNode = this.cableCtx.createGain();
-          const shouldPass = !this.isLoopbackPrevented && !this.isVoiceMutedBySound;
+          const shouldPass =
+            this.settings.isMicPassThroughEnabled !== false &&
+            !this.isLoopbackPrevented &&
+            !this.isVoiceMutedBySound;
           const vol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
-          this.cableVoiceGainNode.gain.setValueAtTime(shouldPass ? vol : 0.0, this.cableCtx.currentTime);
+          const initialCableVol = shouldPass ? vol : 0.0;
+          this.cableVoiceGainNode.gain.setValueAtTime(initialCableVol, this.cableCtx.currentTime);
+          this.lastCableVoiceTarget = initialCableVol;
           this.cableVoiceSourceNode.connect(this.cableVoiceGainNode);
           this.cableVoiceGainNode.connect(this.cableCtx.destination);
           console.log('[Prism Audio Engine] Physical Mic voice piped directly to CABLE Input hardware sink!');
@@ -661,8 +710,6 @@ class AudioEngine {
       console.log('[Prism Audio Engine] Physical Mic linked to hardware:', trackLabel || 'Microphone');
     } catch (err) {
       console.error('[Prism Audio Engine] Setup Error:', err);
-    } finally {
-      this.isInitializingGraph = false;
     }
   }
 
@@ -672,6 +719,16 @@ class AudioEngine {
 
     const rawData = new Uint8Array(64);
     const postData = new Uint8Array(64);
+
+    const scheduleNext = () => {
+      // When window is hidden, noise gate is off, and no UI listeners are subscribed,
+      // avoid burning 60-144Hz animation frames in the background.
+      if (document.hidden && !this.settings.isNoiseGateEnabled && this.onMicLevelListeners.size === 0) {
+        setTimeout(checkLevel, 250);
+      } else {
+        requestAnimationFrame(checkLevel);
+      }
+    };
 
     const checkLevel = () => {
       // 1. Measure RAW physical microphone signal (dB) for Noise Gate threshold comparison
@@ -686,8 +743,14 @@ class AudioEngine {
         const currentDb = rms > 0.00001 ? 20 * Math.log10(rms) : -100;
         this.currentRawDb = Math.max(-100, Math.min(0, currentDb));
 
-        // Process Real-time Noise Gate
+        // Process Real-time Noise Gate (only schedule Web Audio transitions when target changes)
         if (this.ctx) {
+          const shouldPass =
+            this.settings.isMicPassThroughEnabled !== false &&
+            !this.isLoopbackPrevented &&
+            !this.isVoiceMutedBySound;
+          const baseVol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
+
           if (this.settings.isNoiseGateEnabled) {
             const threshold = this.settings.noiseGateThreshold ?? -39;
             const gateOpen = currentDb >= threshold;
@@ -696,32 +759,37 @@ class AudioEngine {
             // Fast attack 15ms, smooth natural release decay 180ms
             const targetGain = gateOpen ? 1.0 : 0.0;
             const timeConstant = gateOpen ? 0.015 : 0.18;
-            if (this.noiseGateGainNode) {
+            if (this.noiseGateGainNode && this.lastGateTarget !== targetGain) {
               this.noiseGateGainNode.gain.setTargetAtTime(targetGain, this.ctx.currentTime, timeConstant);
+              this.lastGateTarget = targetGain;
             }
 
             if (this.cableVoiceGainNode && this.cableCtx) {
-              const shouldPass = !this.isLoopbackPrevented && !this.isVoiceMutedBySound;
-              const baseVol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
               const targetVol = shouldPass ? (gateOpen ? baseVol : 0.0) : 0.0;
-              this.cableVoiceGainNode.gain.setTargetAtTime(targetVol, this.cableCtx.currentTime, timeConstant);
+              if (this.lastCableVoiceTarget !== targetVol) {
+                this.cableVoiceGainNode.gain.setTargetAtTime(targetVol, this.cableCtx.currentTime, timeConstant);
+                this.lastCableVoiceTarget = targetVol;
+              }
             }
           } else {
             this.isGateOpen = true;
-            if (this.noiseGateGainNode) {
+            if (this.noiseGateGainNode && this.lastGateTarget !== 1.0) {
               this.noiseGateGainNode.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.01);
+              this.lastGateTarget = 1.0;
             }
             if (this.cableVoiceGainNode && this.cableCtx) {
-              const shouldPass = !this.isLoopbackPrevented && !this.isVoiceMutedBySound;
-              const baseVol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
-              this.cableVoiceGainNode.gain.setTargetAtTime(shouldPass ? baseVol : 0.0, this.cableCtx.currentTime, 0.01);
+              const targetVol = shouldPass ? baseVol : 0.0;
+              if (this.lastCableVoiceTarget !== targetVol) {
+                this.cableVoiceGainNode.gain.setTargetAtTime(targetVol, this.cableCtx.currentTime, 0.01);
+                this.lastCableVoiceTarget = targetVol;
+              }
             }
           }
         }
       }
 
       // 2. Measure POST-GATE audio: if Noise Gate is active and closed, mic level is 0!
-      if (this.postGateAnalyserNode) {
+      if (this.postGateAnalyserNode && (this.onMicLevelListeners.size > 0 || !document.hidden)) {
         this.postGateAnalyserNode.getByteTimeDomainData(postData);
         let sumSquares = 0;
         for (let i = 0; i < postData.length; i++) {
@@ -737,10 +805,10 @@ class AudioEngine {
         }
       }
 
-      requestAnimationFrame(checkLevel);
+      scheduleNext();
     };
 
-    requestAnimationFrame(checkLevel);
+    scheduleNext();
   }
 
   public getRawMicDb(): number {
@@ -1115,7 +1183,7 @@ class AudioEngine {
 
     // Branch A: To Personal Headphones (ctx.destination)
     const toHeadphonesGain = ctx.createGain();
-    const soundsVol = Math.max(0, Math.min(1.0, (this.settings.masterSpeakerVolume ?? 100) / 100));
+    const soundsVol = Math.max(0, Math.min(2.0, (this.settings.masterSpeakerVolume ?? 100) / 100));
     toHeadphonesGain.gain.setValueAtTime(soundsVol, ctx.currentTime);
     soundGainNode.connect(toHeadphonesGain);
     toHeadphonesGain.connect(ctx.destination);
@@ -1228,19 +1296,34 @@ class AudioEngine {
 
     this.isVoiceMutedBySound = shouldMuteVoice;
 
-    const shouldPass = !this.isLoopbackPrevented && !this.isVoiceMutedBySound;
+    const shouldPass =
+      this.settings.isMicPassThroughEnabled !== false &&
+      !this.isLoopbackPrevented &&
+      !this.isVoiceMutedBySound;
     const vol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
 
     if (this.voiceToCableGain && this.ctx) {
       this.voiceToCableGain.gain.setValueAtTime(shouldPass ? vol : 0.0, this.ctx.currentTime);
     }
     if (this.cableVoiceGainNode && this.cableCtx) {
-      this.cableVoiceGainNode.gain.setValueAtTime(shouldPass ? vol : 0.0, this.cableCtx.currentTime);
+      const targetVol = shouldPass ? vol : 0.0;
+      this.cableVoiceGainNode.gain.setValueAtTime(targetVol, this.cableCtx.currentTime);
+      this.lastCableVoiceTarget = targetVol;
     }
   }
 
   public cleanup() {
     this.stopAll();
+    if (this.systemAudioRetryTimer) {
+      clearTimeout(this.systemAudioRetryTimer);
+      this.systemAudioRetryTimer = null;
+    }
+    if (this.deviceChangeHandlerBound && navigator.mediaDevices) {
+      try {
+        navigator.mediaDevices.removeEventListener('devicechange', this.deviceChangeHandlerBound);
+      } catch (e) {}
+      this.deviceChangeHandlerBound = null;
+    }
     if (this.micStream) {
       this.micStream.getTracks().forEach((t) => t.stop());
       this.micStream = null;
@@ -1255,11 +1338,29 @@ class AudioEngine {
       } catch (e) {}
       this.systemDesktopSourceNode = null;
     }
+    if (this.micClipGainNode) {
+      try {
+        this.micClipGainNode.disconnect();
+      } catch (e) {}
+      this.micClipGainNode = null;
+    }
+    if (this.sysClipGainNode) {
+      try {
+        this.sysClipGainNode.disconnect();
+      } catch (e) {}
+      this.sysClipGainNode = null;
+    }
     if (this.clipWorkletNode) {
       try {
         this.clipWorkletNode.disconnect();
       } catch (e) {}
       this.clipWorkletNode = null;
+    }
+    if (this.clipWorkletSilentGain) {
+      try {
+        this.clipWorkletSilentGain.disconnect();
+      } catch (e) {}
+      this.clipWorkletSilentGain = null;
     }
     if (this.clipProcessorNode) {
       try {
@@ -1267,12 +1368,19 @@ class AudioEngine {
       } catch (e) {}
       this.clipProcessorNode = null;
     }
+    if (this.clipProcessorSilentGain) {
+      try {
+        this.clipProcessorSilentGain.disconnect();
+      } catch (e) {}
+      this.clipProcessorSilentGain = null;
+    }
     if (this.clipMixGainNode) {
       try {
         this.clipMixGainNode.disconnect();
       } catch (e) {}
       this.clipMixGainNode = null;
     }
+    this.fallbackRollingBuffer = null;
     if (this.cableVoiceSourceNode) {
       try {
         this.cableVoiceSourceNode.disconnect();
@@ -1307,6 +1415,12 @@ class AudioEngine {
     }
   }
 
+  private isSystemAudioHealthy(): boolean {
+    if (!this.systemDesktopStream || !this.systemDesktopSourceNode) return false;
+    const tracks = this.systemDesktopStream.getAudioTracks();
+    return tracks.length > 0 && tracks.some((t) => t.readyState === 'live' && t.enabled);
+  }
+
   private rebuildClipBuffer(ctx: AudioContext): Promise<void> {
     if (this.clipSetupPromise) {
       this.clipSetupQueued = true;
@@ -1324,11 +1438,29 @@ class AudioEngine {
   }
 
   private async setupRollingClipBuffer(ctx: AudioContext) {
+    if (this.micClipGainNode) {
+      try {
+        this.micClipGainNode.disconnect();
+      } catch (e) {}
+      this.micClipGainNode = null;
+    }
+    if (this.sysClipGainNode) {
+      try {
+        this.sysClipGainNode.disconnect();
+      } catch (e) {}
+      this.sysClipGainNode = null;
+    }
     if (this.clipWorkletNode) {
       try {
         this.clipWorkletNode.disconnect();
       } catch (e) {}
       this.clipWorkletNode = null;
+    }
+    if (this.clipWorkletSilentGain) {
+      try {
+        this.clipWorkletSilentGain.disconnect();
+      } catch (e) {}
+      this.clipWorkletSilentGain = null;
     }
     if (this.clipProcessorNode) {
       try {
@@ -1336,17 +1468,17 @@ class AudioEngine {
       } catch (e) {}
       this.clipProcessorNode = null;
     }
+    if (this.clipProcessorSilentGain) {
+      try {
+        this.clipProcessorSilentGain.disconnect();
+      } catch (e) {}
+      this.clipProcessorSilentGain = null;
+    }
 
     try {
       this.bufferSampleRate = ctx.sampleRate || 48000;
-      const bufferLen = this.bufferSampleRate * this.maxRollingSeconds * 2; // Full Stereo Interleaved
-      if (this.fallbackRollingBuffer.length !== bufferLen) {
-        this.fallbackRollingBuffer = new Float32Array(bufferLen);
-        this.fallbackWriteIndex = 0;
-        this.fallbackTotalWritten = 0;
-      }
 
-      // Clip mix gain node: clean separate bus for Physical Mic + Computer system sounds
+      // Clip mix gain node: clean separate bus for Physical Mic + Computer system sounds (ALWAYS BOTH)
       if (this.clipMixGainNode) {
         try {
           this.clipMixGainNode.disconnect();
@@ -1355,34 +1487,38 @@ class AudioEngine {
       this.clipMixGainNode = ctx.createGain();
       this.clipMixGainNode.gain.setValueAtTime(1.0, ctx.currentTime);
 
-      const recordSource = this.settings.recordSource ?? 'screen';
-      const isAll = recordSource === 'all';
-      // Studio recording gain: 1.0 (or 0.8 when mixing screen + mic to prevent clipping)
-      const micGainVal = isAll ? 0.85 : 1.0;
-      const sysGainVal = isAll ? 0.85 : 1.0;
+      // Always mix BOTH microphone and screen/system audio at balanced studio gain
+      const micGainVal = 0.85;
+      const sysGainVal = 0.85;
 
-      // 1. Connect physical microphone stream (Clean direct feed from micSourceNode or noise gate)
-      // Only include mic if recordSource is 'all' or 'mic'
-      if (recordSource !== 'screen') {
-        if (this.noiseGateGainNode) {
-          try {
-            const micClipGain = ctx.createGain();
-            micClipGain.gain.setValueAtTime(micGainVal, ctx.currentTime);
-            this.noiseGateGainNode.connect(micClipGain);
-            micClipGain.connect(this.clipMixGainNode);
-          } catch (e) {}
-        } else if (this.micSourceNode) {
-          try {
-            const micClipGain = ctx.createGain();
-            micClipGain.gain.setValueAtTime(micGainVal, ctx.currentTime);
-            this.micSourceNode.connect(micClipGain);
-            micClipGain.connect(this.clipMixGainNode);
-          } catch (e) {}
+      // 1. Always connect physical microphone stream (Clean direct feed from noise gate or micSourceNode)
+      if (this.noiseGateGainNode) {
+        try {
+          const micClipGain = ctx.createGain();
+          micClipGain.gain.setValueAtTime(micGainVal, ctx.currentTime);
+          this.noiseGateGainNode.connect(micClipGain);
+          micClipGain.connect(this.clipMixGainNode);
+          this.micClipGainNode = micClipGain;
+        } catch (e) {
+          console.warn('[Prism Audio Engine] Mic clip bus connect error:', e);
+        }
+      } else if (this.micSourceNode) {
+        try {
+          const micClipGain = ctx.createGain();
+          micClipGain.gain.setValueAtTime(micGainVal, ctx.currentTime);
+          this.micSourceNode.connect(micClipGain);
+          micClipGain.connect(this.clipMixGainNode);
+          this.micClipGainNode = micClipGain;
+        } catch (e) {
+          console.warn('[Prism Audio Engine] Mic clip bus connect error:', e);
         }
       }
 
-      // 2. Connect computer system sounds (Desktop audio loopback)
-      if (recordSource !== 'mic') {
+      // 2. Computer system sounds:
+      // In Electron, native WasapiCapture.exe inside ReplayEngine captures 100% mic + screen audio
+      // natively with zero WebRTC desktop/cursor overhead. Only attach browser getDisplayMedia loopback
+      // when running outside Electron without the native replay engine.
+      if (!window.soundboardAPI?.replaySaveAudioClip) {
         await this.attachSystemSoundCapture(ctx, sysGainVal);
       }
 
@@ -1390,14 +1526,16 @@ class AudioEngine {
       let workletInitialized = false;
       if ('audioWorklet' in ctx && typeof ctx.audioWorklet.addModule === 'function') {
         try {
-          const workletCode = `
+          // Only register the AudioWorklet module ONCE per AudioContext to prevent NotSupportedError on rebuilds!
+          if (!this.workletRegisteredContexts.has(ctx)) {
+            const workletCode = `
 class RollingClipWorkletProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.sampleRate = 48000;
-    this.maxSeconds = 15;
+    this.maxSeconds = 65;
     this.numChannels = 2; // Full High-Resolution Stereo
-    this.bufferSize = 48000 * 15 * 2; // Interleaved Left and Right samples
+    this.bufferSize = 48000 * 65 * 2; // Interleaved Left and Right samples
     this.buffer = new Float32Array(this.bufferSize);
     this.writeIndex = 0;
     this.totalFramesWritten = 0;
@@ -1409,8 +1547,11 @@ class RollingClipWorkletProcessor extends AudioWorkletProcessor {
         this.sampleRate = data.sampleRate || 48000;
         this.maxSeconds = data.maxSeconds || 65;
         this.numChannels = 2;
-        this.bufferSize = Math.floor(this.sampleRate * this.maxSeconds * 2);
-        this.buffer = new Float32Array(this.bufferSize);
+        const targetSize = Math.floor(this.sampleRate * this.maxSeconds * 2);
+        if (!this.buffer || this.buffer.length !== targetSize) {
+          this.bufferSize = targetSize;
+          this.buffer = new Float32Array(this.bufferSize);
+        }
         this.writeIndex = 0;
         this.totalFramesWritten = 0;
       } else if (data.type === 'get_clip') {
@@ -1424,8 +1565,10 @@ class RollingClipWorkletProcessor extends AudioWorkletProcessor {
         const out = new Float32Array(requestedSamples);
         if (this.buffer && requestedSamples > 0) {
           const start = (this.writeIndex - requestedSamples + this.bufferSize) % this.bufferSize;
-          for (let i = 0; i < requestedSamples; i++) {
-            out[i] = this.buffer[(start + i) % this.bufferSize];
+          const firstPart = Math.min(requestedSamples, this.bufferSize - start);
+          out.set(this.buffer.subarray(start, start + firstPart), 0);
+          if (firstPart < requestedSamples) {
+            out.set(this.buffer.subarray(0, requestedSamples - firstPart), firstPart);
           }
         }
         this.port.postMessage(
@@ -1455,8 +1598,9 @@ class RollingClipWorkletProcessor extends AudioWorkletProcessor {
 
       for (let i = 0; i < len; i++) {
         buf[wIdx] = ch0[i];
-        buf[(wIdx + 1) % bSize] = ch1[i];
-        wIdx = (wIdx + 2) % bSize;
+        buf[wIdx + 1] = ch1[i];
+        wIdx += 2;
+        if (wIdx >= bSize) wIdx = 0;
       }
 
       this.writeIndex = wIdx;
@@ -1467,12 +1611,23 @@ class RollingClipWorkletProcessor extends AudioWorkletProcessor {
 }
 registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
 `;
-          const blob = new Blob([workletCode], { type: 'application/javascript' });
-          const workletUrl = URL.createObjectURL(blob);
-          await ctx.audioWorklet.addModule(workletUrl);
-          URL.revokeObjectURL(workletUrl);
+            const blob = new Blob([workletCode], { type: 'application/javascript' });
+            const workletUrl = URL.createObjectURL(blob);
+            try {
+              await ctx.audioWorklet.addModule(workletUrl);
+              this.workletRegisteredContexts.add(ctx);
+            } finally {
+              URL.revokeObjectURL(workletUrl);
+            }
+          }
 
-          const worklet = new AudioWorkletNode(ctx, 'rolling-clip-worklet');
+          const worklet = new AudioWorkletNode(ctx, 'rolling-clip-worklet', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 2,
+            channelCountMode: 'explicit',
+            channelInterpretation: 'speakers',
+          });
           worklet.port.postMessage({
             type: 'init',
             sampleRate: this.bufferSampleRate,
@@ -1490,20 +1645,36 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
             }
           };
 
+          // Connect worklet through a silent 0-gain sink to ctx.destination so Chromium
+          // ALWAYS pulls process() on every audio quantum and never suspends/GCs the node!
+          const silentSink = ctx.createGain();
+          silentSink.gain.setValueAtTime(0, ctx.currentTime);
           this.clipMixGainNode.connect(worklet);
+          worklet.connect(silentSink);
+          silentSink.connect(ctx.destination);
+
           this.clipWorkletNode = worklet;
+          this.clipWorkletSilentGain = silentSink;
+          this.fallbackRollingBuffer = null; // Free main-thread 25MB buffer when worklet is active
           workletInitialized = true;
-          console.log('[Prism Audio Engine] AudioWorklet Instant Replay buffer initialized at', this.bufferSampleRate, 'Hz (0 drops, exact speed).');
+          console.log('[Prism Audio Engine] AudioWorklet Instant Replay buffer initialized at', this.bufferSampleRate, 'Hz (mic + screen, 0 drops).');
         } catch (workletErr) {
-          console.warn('[Prism Audio Engine] AudioWorklet addModule failed, using fallback buffer:', workletErr);
+          console.warn('[Prism Audio Engine] AudioWorklet setup failed, using fallback buffer:', workletErr);
         }
       }
 
       // Fallback processor if AudioWorklet could not be initialized
       if (!workletInitialized) {
         console.warn('[Prism Audio Engine] AudioWorklet not initialized, using stereo ScriptProcessor fallback buffer.');
+        const bufferLen = this.bufferSampleRate * this.maxRollingSeconds * 2;
+        if (!this.fallbackRollingBuffer || this.fallbackRollingBuffer.length !== bufferLen) {
+          this.fallbackRollingBuffer = new Float32Array(bufferLen);
+          this.fallbackWriteIndex = 0;
+          this.fallbackTotalWritten = 0;
+        }
         const proc = ctx.createScriptProcessor(4096, 2, 2);
         proc.onaudioprocess = (e) => {
+          if (!this.fallbackRollingBuffer) return;
           const ch0 = e.inputBuffer.getChannelData(0);
           const ch1 = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : ch0;
           const len = ch0.length;
@@ -1511,8 +1682,9 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
           let wIdx = this.fallbackWriteIndex;
           for (let i = 0; i < len; i++) {
             this.fallbackRollingBuffer[wIdx] = ch0[i];
-            this.fallbackRollingBuffer[(wIdx + 1) % totalLen] = ch1[i];
-            wIdx = (wIdx + 2) % totalLen;
+            this.fallbackRollingBuffer[wIdx + 1] = ch1[i];
+            wIdx += 2;
+            if (wIdx >= totalLen) wIdx = 0;
           }
           this.fallbackWriteIndex = wIdx;
           this.fallbackTotalWritten += len;
@@ -1523,6 +1695,7 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
         proc.connect(muteGain);
         muteGain.connect(ctx.destination);
         this.clipProcessorNode = proc;
+        this.clipProcessorSilentGain = muteGain;
         console.log('[Prism Audio Engine] Fallback buffer active.');
       }
     } catch (err) {
@@ -1530,127 +1703,211 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
     }
   }
 
-  // Acquire system computer sound stream (via Electron getDisplayMedia loopback or Windows Stereo Mix)
-  private async attachSystemSoundCapture(ctx: AudioContext, gainValue: number = 1.0) {
-    if (this.systemDesktopSourceNode) {
-      try {
-        this.systemDesktopSourceNode.disconnect();
-      } catch (e) {}
-      this.systemDesktopSourceNode = null;
+  private scheduleSystemAudioRetry(ctx: AudioContext, gainValue: number, attempt: number) {
+    if (this.systemAudioRetryTimer) {
+      clearTimeout(this.systemAudioRetryTimer);
+      this.systemAudioRetryTimer = null;
     }
-    if (this.systemDesktopStream) {
-      this.systemDesktopStream.getTracks().forEach((t) => t.stop());
-      this.systemDesktopStream = null;
+    if (attempt > 6) {
+      console.warn('[Prism Audio Engine] System audio loopback retry limit reached.');
+      return;
     }
-
-    // 1. Try Modern Native Electron getDisplayMedia Loopback (Session-level WASAPI loopback, pure uncompressed high-resolution audio)
-    if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
-      try {
-        const stream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-            channelCount: 2,
-            sampleRate: 48000,
-          } as any,
-        });
-
-        // Keep video track alive but disabled (zero GPU usage)
-        // Calling track.stop() kills the underlying Chromium display session on Windows and silences loopback audio!
-        stream.getVideoTracks().forEach((t) => {
-          t.enabled = false;
-        });
-
-        const audioTracks = stream.getAudioTracks();
-        if (audioTracks.length > 0 && this.clipMixGainNode) {
-          this.systemDesktopStream = stream;
-          this.systemDesktopSourceNode = ctx.createMediaStreamSource(stream);
-          const sysGain = ctx.createGain();
-          sysGain.gain.setValueAtTime(gainValue, ctx.currentTime);
-          this.systemDesktopSourceNode.connect(sysGain);
-          sysGain.connect(this.clipMixGainNode);
-          console.log('[Prism Audio Engine] Computer system sounds linked via high-res getDisplayMedia loopback! Track:', audioTracks[0].label);
-          return;
-        }
-      } catch (gdmErr) {
-        console.warn('[Prism Audio Engine] getDisplayMedia loopback failed, falling back:', gdmErr);
+    const delayMs = Math.min(15000, 1500 * attempt);
+    console.warn(`[Prism Audio Engine] Scheduling system audio loopback retry #${attempt} in ${delayMs}ms...`);
+    this.systemAudioRetryTimer = setTimeout(() => {
+      this.systemAudioRetryTimer = null;
+      if (this.ctx === ctx && this.clipMixGainNode && !this.isSystemAudioHealthy()) {
+        this.attachSystemSoundCapture(ctx, gainValue, attempt).catch(console.warn);
       }
+    }, delayMs);
+  }
+
+  private connectSystemAudioStream(ctx: AudioContext, stream: MediaStream, gainValue: number, sourceLabel: string): boolean {
+    const audioTracks = stream.getAudioTracks().filter((t) => t.readyState === 'live');
+    if (audioTracks.length === 0 || !this.clipMixGainNode) {
+      stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch (e) {}
+      });
+      return false;
     }
 
-    // 2. Fallback: Electron Desktop Audio Source ID
-    if (window.soundboardAPI?.getDesktopAudioSource) {
-      try {
-        const sourceId = await window.soundboardAPI.getDesktopAudioSource();
-        if (sourceId) {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              mandatory: {
-                chromeMediaSource: 'desktop',
-                chromeMediaSourceId: sourceId,
-              },
-            } as any,
+    const audioTrack = audioTracks[0];
+    this.systemDesktopStream = stream;
+
+    // Pass an audio-only MediaStream wrapper to Web Audio while keeping the full stream alive
+    // (with video tracks disabled, never stopped) so Chromium maintains the WASAPI loopback session.
+    const audioOnlyStream = new MediaStream([audioTrack]);
+    this.systemDesktopSourceNode = ctx.createMediaStreamSource(audioOnlyStream);
+    const sysGain = ctx.createGain();
+    sysGain.gain.setValueAtTime(gainValue, ctx.currentTime);
+    this.systemDesktopSourceNode.connect(sysGain);
+    sysGain.connect(this.clipMixGainNode);
+    this.sysClipGainNode = sysGain;
+
+    // Self-heal automatically if Windows resets WASAPI loopback (e.g. audio device change / display change)
+    audioTrack.onended = () => {
+      if (this.systemDesktopStream === stream) {
+        console.warn('[Prism Audio Engine] System loopback audio track ended — auto-reconnecting...');
+        this.scheduleSystemAudioRetry(ctx, gainValue, 1);
+      }
+    };
+
+    console.log(`[Prism Audio Engine] Computer system sounds linked via ${sourceLabel}! Track:`, audioTrack.label);
+    return true;
+  }
+
+  // Acquire system computer sound stream (via Electron getDisplayMedia loopback, desktopCapturer, or Windows Stereo Mix)
+  private attachSystemSoundCapture(ctx: AudioContext, gainValue: number = 0.85, retryAttempt: number = 0): Promise<boolean> {
+    if (this.systemAudioAttachPromise) {
+      return this.systemAudioAttachPromise;
+    }
+
+    this.systemAudioAttachPromise = (async (): Promise<boolean> => {
+      if (this.systemAudioRetryTimer) {
+        clearTimeout(this.systemAudioRetryTimer);
+        this.systemAudioRetryTimer = null;
+      }
+
+      // If we already have a live, healthy system audio stream, simply re-wire it to the current clipMixGainNode
+      if (this.systemDesktopStream && this.clipMixGainNode) {
+        const liveAudio = this.systemDesktopStream.getAudioTracks().filter((t) => t.readyState === 'live');
+        if (liveAudio.length > 0) {
+          if (this.systemDesktopSourceNode) {
+            try { this.systemDesktopSourceNode.disconnect(); } catch (e) {}
+            this.systemDesktopSourceNode = null;
+          }
+          if (this.sysClipGainNode) {
+            try { this.sysClipGainNode.disconnect(); } catch (e) {}
+            this.sysClipGainNode = null;
+          }
+          if (this.connectSystemAudioStream(ctx, this.systemDesktopStream, gainValue, 'existing live loopback')) {
+            return true;
+          }
+        }
+      }
+
+      if (this.systemDesktopSourceNode) {
+        try {
+          this.systemDesktopSourceNode.disconnect();
+        } catch (e) {}
+        this.systemDesktopSourceNode = null;
+      }
+      if (this.sysClipGainNode) {
+        try {
+          this.sysClipGainNode.disconnect();
+        } catch (e) {}
+        this.sysClipGainNode = null;
+      }
+      if (this.systemDesktopStream) {
+        this.systemDesktopStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch (e) {}
+        });
+        this.systemDesktopStream = null;
+      }
+
+      // 1. Primary: Modern Native Electron getDisplayMedia Loopback (Session-level WASAPI loopback)
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
+        try {
+          const stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              mandatory: {
-                chromeMediaSource: 'desktop',
-                chromeMediaSourceId: sourceId,
-                minWidth: 2,
-                maxWidth: 2,
-                minHeight: 2,
-                maxHeight: 2,
-                maxFrameRate: 1,
-              },
+              cursor: 'never',
+              width: { ideal: 160 },
+              height: { ideal: 90 },
+              frameRate: { ideal: 1, max: 5 },
+            } as any,
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              channelCount: 2,
+              sampleRate: 48000,
             } as any,
           });
 
+          // Keep video track alive but disabled (zero GPU usage)
+          // Calling track.stop() kills the underlying Chromium display session on Windows and silences loopback audio!
           stream.getVideoTracks().forEach((t) => {
             t.enabled = false;
           });
 
-          if (stream.getAudioTracks().length > 0 && this.clipMixGainNode) {
-            this.systemDesktopStream = stream;
-            this.systemDesktopSourceNode = ctx.createMediaStreamSource(stream);
-            const sysGain = ctx.createGain();
-            sysGain.gain.setValueAtTime(gainValue, ctx.currentTime);
-            this.systemDesktopSourceNode.connect(sysGain);
-            sysGain.connect(this.clipMixGainNode);
-            console.log('[Prism Audio Engine] Computer system sounds linked to Clip Buffer via desktop audio loopback.');
-            return;
+          if (this.connectSystemAudioStream(ctx, stream, gainValue, 'high-res getDisplayMedia loopback')) {
+            return true;
+          }
+        } catch (gdmErr) {
+          console.warn('[Prism Audio Engine] getDisplayMedia loopback failed, falling back:', gdmErr);
+        }
+      }
+
+      // 2. Fallback: Electron Desktop Audio Source ID
+      if (window.soundboardAPI?.getDesktopAudioSource) {
+        try {
+          const sourceId = await window.soundboardAPI.getDesktopAudioSource();
+          if (sourceId) {
+            const stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                mandatory: {
+                  chromeMediaSource: 'desktop',
+                  chromeMediaSourceId: sourceId,
+                },
+              } as any,
+              video: {
+                mandatory: {
+                  chromeMediaSource: 'desktop',
+                  chromeMediaSourceId: sourceId,
+                  minWidth: 2,
+                  maxWidth: 2,
+                  minHeight: 2,
+                  maxHeight: 2,
+                  maxFrameRate: 1,
+                },
+              } as any,
+            });
+
+            stream.getVideoTracks().forEach((t) => {
+              t.enabled = false;
+            });
+
+            if (this.connectSystemAudioStream(ctx, stream, gainValue, 'desktop audio loopback')) {
+              return true;
+            }
+          }
+        } catch (err) {
+          console.warn('[Prism Audio Engine] Desktop loopback getUserMedia failed, attempting Stereo Mix fallback:', err);
+        }
+      }
+
+      // 3. Fallback: Windows Stereo Mix or What U Hear device
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const stereoMix = devs.find(
+          (d) =>
+            d.kind === 'audioinput' &&
+            (d.label.toLowerCase().includes('stereo mix') ||
+              d.label.toLowerCase().includes('what u hear') ||
+              d.label.toLowerCase().includes('wave out'))
+        );
+
+        if (stereoMix && this.clipMixGainNode) {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { deviceId: { exact: stereoMix.deviceId } },
+            video: false,
+          });
+          if (this.connectSystemAudioStream(ctx, stream, gainValue, `Stereo Mix (${stereoMix.label})`)) {
+            return true;
           }
         }
-      } catch (err) {
-        console.warn('[Prism Audio Engine] Desktop loopback getUserMedia failed, attempting Stereo Mix fallback:', err);
+      } catch (e) {
+        console.warn('[Prism Audio Engine] Stereo Mix fallback could not be acquired:', e);
       }
-    }
 
-    // 3. Fallback: Windows Stereo Mix or What U Hear device
-    try {
-      const devs = await navigator.mediaDevices.enumerateDevices();
-      const stereoMix = devs.find(
-        (d) =>
-          d.kind === 'audioinput' &&
-          (d.label.toLowerCase().includes('stereo mix') ||
-            d.label.toLowerCase().includes('what u hear') ||
-            d.label.toLowerCase().includes('wave out'))
-      );
+      // If all methods failed (e.g. startup race or OS audio service restart), schedule automatic retry
+      this.scheduleSystemAudioRetry(ctx, gainValue, retryAttempt + 1);
+      return false;
+    })().finally(() => {
+      this.systemAudioAttachPromise = null;
+    });
 
-      if (stereoMix && this.clipMixGainNode) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { deviceId: { exact: stereoMix.deviceId } },
-          video: false,
-        });
-        this.systemDesktopStream = stream;
-        this.systemDesktopSourceNode = ctx.createMediaStreamSource(stream);
-        const sysGain = ctx.createGain();
-        sysGain.gain.setValueAtTime(gainValue, ctx.currentTime);
-        this.systemDesktopSourceNode.connect(sysGain);
-        sysGain.connect(this.clipMixGainNode);
-        console.log('[Prism Audio Engine] Computer system sounds linked to Clip Buffer via Stereo Mix:', stereoMix.label);
-      }
-    } catch (e) {
-      console.warn('[Prism Audio Engine] Stereo Mix fallback could not be acquired:', e);
-    }
+    return this.systemAudioAttachPromise;
   }
 
   // Convert raw Float32Array PCM samples to a studio-grade 16-bit PCM Stereo WAV Blob (Format 1 - 100% universal player compatibility)
@@ -1725,8 +1982,18 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
     return new Blob([view], { type: 'audio/wav' });
   }
 
-  // Clip the PREVIOUS N seconds (e.g. 3s, 5s, 10s) instantly from the live rolling buffer
+  // Clip the PREVIOUS N seconds (e.g. 3s, 5s, 10s) instantly from the live rolling buffer (ALWAYS mic + screen)
   public async clipLastSeconds(seconds: number = 5): Promise<{ base64: string; duration: number }> {
+    const ctx = this.getAudioContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(console.warn);
+    }
+
+    // Self-heal system loopback if it died before the next clip
+    if (!this.isSystemAudioHealthy() && this.clipMixGainNode) {
+      this.attachSystemSoundCapture(ctx, 0.85).catch(console.warn);
+    }
+
     // 1. AudioWorklet path (Runs on real-time audio thread: zero dropped frames, exact 1.0x native playback speed, studio stereo)
     if (this.clipWorkletNode) {
       return new Promise((resolve, reject) => {
@@ -1779,26 +2046,27 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
   // Fallback slice from standard memory buffer
   private async clipFromFallbackBuffer(seconds: number = 5): Promise<{ base64: string; duration: number }> {
     const sampleRate = this.bufferSampleRate || 48000;
-    const requestedFrames = Math.min(
-      Math.floor(seconds * sampleRate),
-      this.fallbackTotalWritten,
-      Math.floor(this.fallbackRollingBuffer.length / 2)
-    );
+    const buf = this.fallbackRollingBuffer;
+    const requestedFrames = buf
+      ? Math.min(
+          Math.floor(seconds * sampleRate),
+          this.fallbackTotalWritten,
+          Math.floor(buf.length / 2)
+        )
+      : 0;
     const requestedSamples = requestedFrames * 2;
 
-    if (requestedFrames <= sampleRate * 0.2) {
-      if (this.settings.recordSource === 'screen') {
-        throw new Error('Screen audio buffer is still warming up. Please try clipping again in a few seconds.');
-      }
+    if (!buf || requestedFrames <= sampleRate * 0.2) {
       return this.recordClip(seconds);
     }
 
     const outputSamples = new Float32Array(requestedSamples);
-    const totalLen = this.fallbackRollingBuffer.length;
+    const totalLen = buf.length;
     const readStart = (this.fallbackWriteIndex - requestedSamples + totalLen) % totalLen;
-
-    for (let i = 0; i < requestedSamples; i++) {
-      outputSamples[i] = this.fallbackRollingBuffer[(readStart + i) % totalLen];
+    const firstPart = Math.min(requestedSamples, totalLen - readStart);
+    outputSamples.set(buf.subarray(readStart, readStart + firstPart), 0);
+    if (firstPart < requestedSamples) {
+      outputSamples.set(buf.subarray(0, requestedSamples - firstPart), firstPart);
     }
 
     const wavBlob = this.encodeWav(outputSamples, sampleRate, 2);
@@ -1815,35 +2083,80 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
     });
   }
 
-  // Fallback Record audio forward if requested
+  // Fallback Record audio forward if rolling buffer is empty — ALWAYS mixes BOTH mic + screen audio
   public async recordClip(durationSec: number = 5): Promise<{ base64: string; duration: number }> {
     const ctx = this.getAudioContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(console.warn);
+    }
     const dest = ctx.createMediaStreamDestination();
+    const nodesToDisconnect: AudioNode[] = [];
+    const tempStreamsToStop: MediaStream[] = [];
 
-    let streamToRecord: MediaStream | null = null;
-
-    // Use current hardware mic stream or acquire fresh one
-    if (this.micStream && this.micStream.active) {
-      streamToRecord = this.micStream;
+    // 1. Ensure system audio is attached and connected to recording destination
+    if (!this.isSystemAudioHealthy() && this.clipMixGainNode) {
+      await this.attachSystemSoundCapture(ctx, 0.85);
+    }
+    if (this.clipMixGainNode) {
+      this.clipMixGainNode.connect(dest);
+      nodesToDisconnect.push(this.clipMixGainNode);
     } else {
-      const realMic = await this.findRealPhysicalMicId();
-      try {
-        streamToRecord = await navigator.mediaDevices.getUserMedia({
-          audio: realMic ? { deviceId: { exact: realMic } } : true,
-          video: false,
-        });
-      } catch (e) {
-        console.warn('Could not acquire audio stream for recording:', e);
+      // Connect mic + system streams directly if clipMixGainNode doesn't exist yet
+      let micToRecord = this.micStream && this.micStream.active ? this.micStream : null;
+      if (!micToRecord) {
+        const realMic = await this.findRealPhysicalMicId();
+        try {
+          micToRecord = await navigator.mediaDevices.getUserMedia({
+            audio: realMic ? { deviceId: { exact: realMic } } : true,
+            video: false,
+          });
+          tempStreamsToStop.push(micToRecord);
+        } catch (e) {
+          console.warn('Could not acquire mic stream for recording:', e);
+        }
+      }
+      if (micToRecord) {
+        const micSrc = ctx.createMediaStreamSource(micToRecord);
+        const micGain = ctx.createGain();
+        micGain.gain.setValueAtTime(0.85, ctx.currentTime);
+        micSrc.connect(micGain);
+        micGain.connect(dest);
+        nodesToDisconnect.push(micSrc, micGain);
+      }
+
+      if (this.systemDesktopStream) {
+        const liveSysTracks = this.systemDesktopStream.getAudioTracks().filter((t) => t.readyState === 'live');
+        if (liveSysTracks.length > 0) {
+          const sysSrc = ctx.createMediaStreamSource(new MediaStream([liveSysTracks[0]]));
+          const sysGain = ctx.createGain();
+          sysGain.gain.setValueAtTime(0.85, ctx.currentTime);
+          sysSrc.connect(sysGain);
+          sysGain.connect(dest);
+          nodesToDisconnect.push(sysSrc, sysGain);
+        }
       }
     }
 
-    if (!streamToRecord) {
-      throw new Error('No microphone or audio input available for recording.');
-    }
+    const cleanupNodes = () => {
+      for (const n of nodesToDisconnect) {
+        try {
+          if (n === this.clipMixGainNode) {
+            n.disconnect(dest);
+          } else {
+            n.disconnect();
+          }
+        } catch (e) {}
+      }
+      for (const s of tempStreamsToStop) {
+        s.getTracks().forEach((t) => {
+          try { t.stop(); } catch (e) {}
+        });
+      }
+    };
 
-    // Connect ONLY the microphone stream to the recording destination (Zero soundboard clip feedback!)
-    const sourceNode = ctx.createMediaStreamSource(streamToRecord);
-    sourceNode.connect(dest);
+    if (nodesToDisconnect.length === 0) {
+      throw new Error('No microphone or system audio input available for recording.');
+    }
 
     return new Promise((resolve, reject) => {
       try {
@@ -1867,7 +2180,7 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
 
         recorder.onstop = async () => {
           try {
-            sourceNode.disconnect();
+            cleanupNodes();
             const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
             const reader = new FileReader();
             reader.onloadend = () => {
@@ -1893,9 +2206,7 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
           }
         }, durationSec * 1000);
       } catch (err) {
-        try {
-          sourceNode.disconnect();
-        } catch (e) {}
+        cleanupNodes();
         reject(err);
       }
     });

@@ -55,10 +55,10 @@ if (fs.existsSync(settingsModalPath)) {
     />\s*v\d+\.\d+\.\d+\s*</g,
     `>v${nextVersion}<`
   );
-  // Replace footer Prism Soundboard vX.Y.Z
+  // Replace footer PRISM vX.Y.Z
   settingsContent = settingsContent.replace(
-    /Prism Soundboard v\d+\.\d+\.\d+/g,
-    `Prism Soundboard v${nextVersion}`
+    /(?:Prism Soundboard|PRISM) v\d+\.\d+\.\d+/g,
+    `PRISM v${nextVersion}`
   );
   fs.writeFileSync(settingsModalPath, settingsContent, 'utf8');
 }

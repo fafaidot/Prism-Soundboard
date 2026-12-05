@@ -132,7 +132,14 @@ contextBridge.exposeInMainWorld('soundboardAPI', {
     return () => ipcRenderer.removeListener(channel, handler);
   },
 
-  // Video Clips & Storage APIs
+  // Video Clips & Native GPU Replay Engine APIs
+  replayStart: (durationSeconds) => ipcRenderer.invoke('replay-start', durationSeconds),
+  replayStop: () => ipcRenderer.invoke('replay-stop'),
+  replaySetDuration: (durationSeconds) => ipcRenderer.invoke('replay-set-duration', durationSeconds),
+  replaySaveClip: (options) => ipcRenderer.invoke('replay-save-clip', options),
+  replaySaveAudioClip: (options) => ipcRenderer.invoke('replay-save-audio-clip', options),
+  replayGetStatus: () => ipcRenderer.invoke('replay-get-status'),
+  trimVideoClip: (data) => ipcRenderer.invoke('trim-video-clip', data),
   loadVideoClips: () => ipcRenderer.invoke('load-video-clips'),
   saveVideoClips: (clips) => ipcRenderer.invoke('save-video-clips', clips),
   saveRecordedVideoClip: (data) => ipcRenderer.invoke('save-recorded-video-clip', data),
@@ -140,6 +147,7 @@ contextBridge.exposeInMainWorld('soundboardAPI', {
   renameVideoClip: (clipId, newTitle) => ipcRenderer.invoke('rename-video-clip', { clipId, newTitle }),
   toggleFavoriteVideoClip: (clipId) => ipcRenderer.invoke('toggle-favorite-video-clip', clipId),
   showItemInFolder: (filePath) => ipcRenderer.invoke('show-item-in-folder', filePath),
+  copyFileToClipboard: (filePath) => ipcRenderer.invoke('copy-file-to-clipboard', filePath),
   extractAudioFromVideoClip: (clip) => ipcRenderer.invoke('extract-audio-from-video-clip', clip),
   getStorageDirectories: () => ipcRenderer.invoke('get-storage-directories'),
   changeStorageLocation: (newRootPath) => ipcRenderer.invoke('change-storage-location', newRootPath),

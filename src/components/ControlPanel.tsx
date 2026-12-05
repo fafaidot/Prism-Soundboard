@@ -17,6 +17,7 @@ import {
 import { SoundItem, ReproductionMode } from '../types';
 import { audioEngine } from '../services/audioEngine';
 import { Slider } from './Slider';
+import { formatSoundDisplayTitle } from '../utils/soundDisplay';
 
 interface ControlPanelProps {
   sound: SoundItem | null;
@@ -35,7 +36,6 @@ interface ControlPanelProps {
 
 const ControlPanelComponent: React.FC<ControlPanelProps> = ({
   sound,
-  accentColor,
   isListeningHotkey = false,
   onUpdateSound,
   onStartListeningHotkey,
@@ -78,13 +78,13 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
 
   if (!sound) {
     return (
-      <aside className="w-[300px] min-w-[300px] h-full bg-[#0c1017]/55 backdrop-blur-xl border-l border-white/[0.08] flex flex-col items-center justify-center p-6 text-center select-none transition-colors duration-150">
-        <div className="w-12 h-12 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-center mb-3 text-slate-500">
-          <Disc size={22} />
+      <aside className="w-[300px] min-w-[300px] h-full bg-black/20 border-l border-white/[0.08] flex flex-col items-center justify-center p-6 text-center select-none">
+        <div className="w-11 h-11 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-center mb-3 text-slate-500">
+          <Disc size={20} />
         </div>
-        <h3 className="text-[13px] font-semibold text-white mb-1">No sound selected</h3>
-        <p className="text-[11.5px] text-slate-400 max-w-xs leading-relaxed">
-          Select any sound to adjust playback, keybinds, volume, or trimming.
+        <h3 className="text-[13.5px] font-medium text-slate-200 mb-1">No sound selected</h3>
+        <p className="text-[12px] text-slate-400 max-w-xs leading-relaxed">
+          Select any sound to adjust volume, speed, keybinds, or trimming.
         </p>
       </aside>
     );
@@ -146,14 +146,14 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <aside className="w-[300px] min-w-[300px] h-full bg-white/[0.02] backdrop-blur-xl border-l border-white/[0.08] flex flex-col overflow-y-auto p-4 select-none transition-colors duration-150 gap-4">
-      {/* Top Action Buttons */}
+    <aside className="w-[300px] min-w-[300px] h-full bg-white/[0.015] border-l border-white/[0.08] flex flex-col overflow-y-auto p-4 select-none gap-4">
+      {/* Top Utility Row (Quiet Neutrals) */}
       <div className="grid grid-cols-4 gap-1.5">
         <button
           type="button"
           onClick={onOpenTrimmer}
           title="Trim audio"
-          className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-accent flex items-center justify-center transition-colors cursor-pointer"
+          className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
         >
           <Scissors size={14} />
         </button>
@@ -162,7 +162,7 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
           type="button"
           onClick={onDuplicateSound}
           title="Duplicate sound"
-          className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
         >
           <Copy size={14} />
         </button>
@@ -170,11 +170,11 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         <button
           type="button"
           onClick={() => onUpdateSound({ ...sound, isFavorite: !sound.isFavorite })}
-          title={sound.isFavorite ? 'Remove favorite' : 'Add to favorites'}
+          title={sound.isFavorite ? 'Remove favorite' : 'Favorite'}
           className={`h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
             sound.isFavorite
-              ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
-              : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-slate-300 hover:text-white'
+              ? 'bg-amber-500/15 border-amber-500/35 text-amber-400'
+              : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-slate-400 hover:text-white'
           }`}
         >
           <Star size={14} className={sound.isFavorite ? 'fill-amber-400' : ''} />
@@ -184,15 +184,15 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
           type="button"
           onClick={onDeleteSound}
           title="Delete sound"
-          className="h-8 rounded-lg bg-white/[0.03] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/30 text-slate-300 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
+          className="h-8 rounded-lg bg-white/[0.03] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/30 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
         >
           <Trash2 size={14} />
         </button>
       </div>
 
-      {/* Selected Sound Info Header */}
+      {/* Selected Sound Header — Clear Title/Metadata Tier */}
       <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-lg bg-[#0e1219] border border-white/[0.08] overflow-hidden flex items-center justify-center text-accent shrink-0 shadow-xs">
+        <div className="w-11 h-11 rounded-lg bg-black/50 border border-white/[0.08] overflow-hidden flex items-center justify-center text-slate-400 shrink-0">
           {sound.thumbnail ? (
             <img
               src={sound.thumbnail}
@@ -200,41 +200,41 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
               className="w-full h-full object-cover"
             />
           ) : sound.source === 'clip' || sound.title.toLowerCase().startsWith('clipped') ? (
-            <Clapperboard size={20} className="text-accent opacity-80" />
+            <Clapperboard size={18} className="text-slate-400" />
           ) : (
-            <Music size={20} className="text-accent opacity-80" />
+            <Music size={18} className="text-slate-400" />
           )}
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <h3 className="text-[13px] font-semibold text-white truncate" title={sound.title}>
-              {sound.title}
+            <h3 className="text-[14px] font-medium text-slate-100 truncate" title={formatSoundDisplayTitle(sound)}>
+              {formatSoundDisplayTitle(sound)}
             </h3>
             <button
               type="button"
               onClick={onEditDetails}
-              title="Edit sound details"
-              className="p-1 text-slate-400 hover:text-accent transition-colors cursor-pointer shrink-0"
+              title="Edit details"
+              className="p-1 text-slate-500 hover:text-white transition-colors cursor-pointer shrink-0"
             >
               <Pencil size={12} />
             </button>
           </div>
-          <p className="text-[11px] text-slate-400 truncate mt-0.5">
-            {sound.author || 'Sound effect'}
+          <p className="text-[11.5px] text-slate-400 truncate mt-0.5">
+            {sound.author || 'Audio clip'}
           </p>
         </div>
       </div>
 
-      {/* Shortcut Key Display / Rebind */}
+      {/* Shortcut Keybind (Neutral) */}
       {sound.hotkey ? (
         <div className="flex items-center gap-1.5 w-full">
           <button
             type="button"
             onClick={onStartListeningHotkey}
-            className={`flex-1 py-1.5 px-3 rounded-lg text-[11px] font-mono font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`flex-1 h-8 px-3 rounded-lg text-[11.5px] font-mono font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer border ${
               isListeningHotkey
-                ? 'bg-amber-400 text-slate-950 font-bold'
-                : 'bg-accent/15 border border-accent/40 text-accent hover:brightness-110'
+                ? 'bg-amber-400 border-amber-400 text-slate-950 font-semibold'
+                : 'bg-white/[0.07] border-white/[0.15] text-slate-100 hover:bg-white/[0.11]'
             }`}
             title="Click to rebind shortcut"
           >
@@ -260,33 +260,34 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         <button
           type="button"
           onClick={onStartListeningHotkey}
-          className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+          className={`w-full h-8 px-3 rounded-lg text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer border ${
             isListeningHotkey
-              ? 'bg-amber-400 text-slate-950 font-bold'
-              : 'bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.16] text-slate-300 hover:text-white'
+              ? 'bg-amber-400 border-amber-400 text-slate-950 font-semibold'
+              : 'bg-white/[0.03] border-white/[0.08] hover:border-white/[0.16] text-slate-300 hover:text-white'
           }`}
         >
           {isListeningHotkey ? (
             <span>Listening for key...</span>
           ) : (
             <>
-              <Plus size={13} className="text-accent" />
+              <Plus size={13} className="text-slate-400" />
               <span>Add key shortcut</span>
             </>
           )}
         </button>
       )}
 
-      {/* Sliders: Volume and Speed */}
+      {/* Sliders: Volume & Speed (Quiet Neutral Icons) */}
       <div className="space-y-2">
         <div className="p-2.5 bg-white/[0.02] rounded-lg border border-white/[0.07] flex items-center gap-2">
-          <Volume2 size={13} className="text-accent shrink-0" />
-          <span className="text-[11px] font-medium text-slate-400 w-12">Volume</span>
+          <Volume2 size={13} className="text-slate-400 shrink-0" />
+          <span className="text-[11.5px] font-normal text-slate-400 w-12">Volume</span>
           <Slider
             min={0}
             max={200}
             step={1}
             value={localVolume}
+            fillColor="rgba(255, 255, 255, 0.55)"
             onChange={(val) => handleVolumeChange(val)}
             className="flex-1"
           />
@@ -296,13 +297,14 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         </div>
 
         <div className="p-2.5 bg-white/[0.02] rounded-lg border border-white/[0.07] flex items-center gap-2">
-          <SlidersHorizontal size={13} className="text-accent shrink-0" />
-          <span className="text-[11px] font-medium text-slate-400 w-12">Speed</span>
+          <SlidersHorizontal size={13} className="text-slate-400 shrink-0" />
+          <span className="text-[11.5px] font-normal text-slate-400 w-12">Speed</span>
           <Slider
             min={0.25}
             max={2.0}
             step={0.05}
             value={localSpeed}
+            fillColor="rgba(255, 255, 255, 0.55)"
             onChange={(val) => handleSpeedChange(val)}
             className="flex-1"
           />
@@ -312,9 +314,9 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         </div>
       </div>
 
-      {/* Playback Mode */}
+      {/* Playback Mode (Neutral Active Pill) */}
       <div>
-        <div className="text-[11px] font-medium text-slate-400 mb-2">
+        <div className="text-[11.5px] font-medium text-slate-400 mb-2">
           Playback behavior
         </div>
 
@@ -331,9 +333,9 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
               type="button"
               onClick={() => handleModeChange(mode.id)}
               title={mode.title}
-              className={`h-8 rounded-md text-[10px] font-medium transition-colors cursor-pointer border flex items-center justify-center ${
+              className={`h-8 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer border flex items-center justify-center ${
                 currentMode === mode.id
-                  ? 'bg-accent/20 border-accent/60 text-accent shadow-xs'
+                  ? 'bg-white/[0.14] border-white/[0.24] text-white'
                   : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
               }`}
             >
@@ -343,9 +345,9 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         </div>
       </div>
 
-      {/* Playback Options */}
+      {/* Playback Options (Neutral Checkboxes — no cyan sprawl) */}
       <div className="space-y-1.5 pt-1">
-        <div className="text-[11px] font-medium text-slate-400 mb-1.5">
+        <div className="text-[11.5px] font-medium text-slate-400 mb-1.5">
           Options
         </div>
 
@@ -360,17 +362,17 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
             <div
               key={key}
               onClick={() => handleOptionToggle(key)}
-              className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.06] cursor-pointer transition-colors"
+              className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.06] cursor-pointer transition-colors"
             >
-              <span className="text-[11px] text-slate-300 font-medium">{label}</span>
+              <span className="text-[12px] text-slate-300 font-normal">{label}</span>
               <div
-                className={`w-3.5 h-3.5 rounded flex items-center justify-center transition-colors ${
+                className={`w-4 h-4 rounded flex items-center justify-center transition-colors ${
                   isChecked
-                    ? 'bg-accent text-slate-950 font-bold'
-                    : 'border border-white/20 bg-white/[0.03]'
+                    ? 'bg-accent text-accent-contrast'
+                    : 'border border-white/25 bg-transparent'
                 }`}
               >
-                {isChecked && <Check size={10} strokeWidth={3} />}
+                {isChecked && <Check size={11} strokeWidth={3} />}
               </div>
             </div>
           );

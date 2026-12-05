@@ -25,27 +25,27 @@ export interface ThemeDefinition {
 
 export const DARK_THEME: ThemeDefinition = {
   id: 'dark',
-  name: 'Slate Dark',
-  description: 'Precision studio dark slate with cyan indicator highlights',
+  name: 'Dark',
+  description: 'Neutral carbon dark surfaces with crisp white highlights',
   badge: 'Default',
-  accent: '#38bdf8',
-  accentHover: '#0ea5e9',
-  accentSoft: 'rgba(56, 189, 248, 0.12)',
-  bgApp: '#090b10',
-  bgSurface: '#0e1219',
-  bgCard: '#131822',
-  bgCardHover: '#18202d',
-  bgCardSelected: '#122538',
-  bgSidebar: '#0c1017',
-  bgHeader: '#090b10',
-  bgInput: '#0e1219',
+  accent: '#f4f4f5',
+  accentHover: '#ffffff',
+  accentSoft: 'rgba(244, 244, 245, 0.12)',
+  bgApp: '#0b0b0d',
+  bgSurface: '#121215',
+  bgCard: '#161619',
+  bgCardHover: '#1c1c20',
+  bgCardSelected: '#222227',
+  bgSidebar: '#0b0b0d',
+  bgHeader: '#0b0b0d',
+  bgInput: '#18181c',
   border: 'rgba(255, 255, 255, 0.08)',
-  borderHover: 'rgba(255, 255, 255, 0.14)',
-  borderHighlight: '#38bdf8',
-  textPrimary: '#f8fafc',
-  textSecondary: '#94a3b8',
-  textMuted: '#64748b',
-  tagColor: '#38bdf8',
+  borderHover: 'rgba(255, 255, 255, 0.16)',
+  borderHighlight: '#f4f4f5',
+  textPrimary: '#f4f4f5',
+  textSecondary: '#a1a1aa',
+  textMuted: '#71717a',
+  tagColor: '#f4f4f5',
 };
 
 export const THEMES: ThemeDefinition[] = [DARK_THEME];
@@ -69,6 +69,24 @@ export function getTheme(_idOrName?: string, customAccent?: string): ThemeDefini
   };
 }
 
+export function getContrastColor(hex?: string): '#0b0b0d' | '#ffffff' {
+  if (!hex || !hex.startsWith('#')) return '#0b0b0d';
+  let clean = hex.slice(1).trim();
+  if (clean.length === 3) {
+    clean = clean
+      .split('')
+      .map((c) => c + c)
+      .join('');
+  }
+  if (clean.length !== 6) return '#0b0b0d';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '#0b0b0d';
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance > 150 ? '#0b0b0d' : '#ffffff';
+}
+
 export function applyThemeToDom(theme: ThemeDefinition = DARK_THEME): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -76,6 +94,7 @@ export function applyThemeToDom(theme: ThemeDefinition = DARK_THEME): void {
   root.style.setProperty('--accent-color', theme.accent);
   root.style.setProperty('--accent-hover', theme.accentHover);
   root.style.setProperty('--accent-soft', theme.accentSoft);
+  root.style.setProperty('--accent-contrast', getContrastColor(theme.accent));
 
   root.style.setProperty('--theme-bg-app', theme.bgApp);
   root.style.setProperty('--theme-bg-surface', theme.bgSurface);

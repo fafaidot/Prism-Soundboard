@@ -34,22 +34,17 @@ export const TitleBar: React.FC<TitleBarProps> = () => {
   };
 
   return (
-    <header className="h-[38px] w-full bg-[#090b10]/45 backdrop-blur-xl text-slate-400 flex items-center justify-between border-b border-white/[0.08] select-none drag-region z-50 px-3">
+    <header className="h-[38px] w-full bg-[#0b0b0d] text-zinc-400 flex items-center justify-between border-b border-white/[0.08] select-none drag-region z-50 px-3">
       {/* Left: App Logo + Title */}
       <div className="flex items-center gap-2.5 no-drag-region">
         <img
           src={prismLogo}
-          alt="Prism"
-          className="w-4.5 h-4.5 object-contain pointer-events-none"
+          alt="PRISM"
+          className="w-6 h-6 object-contain pointer-events-none"
         />
-        <div className="flex items-center gap-1.5">
-          <span className="text-[12.5px] font-semibold text-slate-200 tracking-tight">
-            Prism Soundboard
-          </span>
-          <span className="text-[10px] font-mono text-slate-500 font-medium">
-            v1.5.5
-          </span>
-        </div>
+        <span className="text-[13px] font-bold text-white tracking-[0.14em]">
+          PRISM
+        </span>
       </div>
 
       {/* Right: Window Controls */}

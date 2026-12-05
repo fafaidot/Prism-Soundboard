@@ -520,6 +520,7 @@ class StorageManager {
     const merged = {
       ...defaults,
       ...loaded,
+      recordSource: 'all',
       remoteGuestPermissions: {
         ...defaults.remoteGuestPermissions,
         ...(loaded?.remoteGuestPermissions || {}),

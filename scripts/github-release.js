@@ -83,10 +83,10 @@ async function run() {
     console.log(`GitHub release files ready for ${version}!`);
     console.log(`No GITHUB_TOKEN environment variable found.`);
     console.log(`You can create the release directly at:`);
-    console.log(`https://github.com/${owner}/${repo}/releases/new?tag=${version}&title=Prism+Soundboard+${version}`);
+    console.log(`https://github.com/${owner}/${repo}/releases/new?tag=${version}&title=PRISM+${version}`);
     console.log(`And drag & drop these files:`);
-    console.log(`- dist-release/Prism Soundboard Setup ${pkg.version}.exe`);
-    console.log(`- dist-release/Prism Soundboard ${pkg.version}.exe`);
+    console.log(`- dist-release/PRISM Setup ${pkg.version}.exe`);
+    console.log(`- dist-release/PRISM ${pkg.version}.exe`);
     console.log(`======================================================\n`);
     return;
   }
@@ -106,8 +106,8 @@ async function run() {
     {
       tag_name: version,
       target_commitish: 'main',
-      name: `Prism Soundboard ${version}`,
-      body: `### Prism Soundboard ${version} Release Notes
+      name: `PRISM ${version}`,
+      body: `### PRISM ${version} Release Notes
 
 #### 🎮 Mainstream In-Game HUD Overhaul
 - **Unified Main Window:** Transformed the HUD into a single, cohesive, modern desktop overlay dashboard matching Prism's core design system.
@@ -138,14 +138,14 @@ async function run() {
   const uploadUrl = createRes.body.upload_url;
   const distDir = path.join(rootDir, 'dist-release');
 
-  const setupFile = `Prism Soundboard Setup ${pkg.version}.exe`;
+  const setupFile = `PRISM Setup ${pkg.version}.exe`;
   const setupPath = path.join(distDir, setupFile);
   if (fs.existsSync(setupPath)) {
     console.log(`Uploading ${setupFile}...`);
     await uploadAsset(uploadUrl, setupPath, setupFile);
   }
 
-  const portableFile = `Prism Soundboard ${pkg.version}.exe`;
+  const portableFile = `PRISM ${pkg.version}.exe`;
   const portablePath = path.join(distDir, portableFile);
   if (fs.existsSync(portablePath)) {
     console.log(`Uploading ${portableFile}...`);

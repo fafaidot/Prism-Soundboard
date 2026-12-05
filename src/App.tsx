@@ -18,6 +18,7 @@ import { audioEngine } from './services/audioEngine';
 import { videoClipper } from './services/videoClipper';
 import { SoundItem, AudioSettings, YouTubeSearchResult, VideoClipItem, RemoteServerStatus, PlaybackActor, ActivePlaybackEntry } from './types';
 import { ClipCard } from './components/ClipCard';
+import { ReplayDeckBar } from './components/ReplayDeckBar';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { SortOption } from './components/CommandBar';
 import { getTheme, applyThemeToDom } from './themes';
@@ -72,15 +73,14 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<AudioSettings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
-    const isFrosted = settings.enableFrostedGlass !== false;
-    document.documentElement.classList.toggle('no-frosted-glass', !isFrosted);
+    document.documentElement.classList.add('no-frosted-glass');
     if (document.body) {
-      document.body.style.backgroundColor = isFrosted ? 'transparent' : '#090b10';
+      document.body.style.backgroundColor = '#0b0b0d';
     }
     if (window.soundboardAPI?.sendIpcCommand) {
-      window.soundboardAPI.sendIpcCommand('set-frosted-glass-enabled', isFrosted);
+      window.soundboardAPI.sendIpcCommand('set-frosted-glass-enabled', false);
     }
-  }, [settings.enableFrostedGlass]);
+  }, []);
   const [selectedSoundId, setSelectedSoundId] = useState<string | null>(null);
   const [activeSoundIds, setActiveSoundIds] = useState<string[]>([]);
   const [pausedSoundIds, setPausedSoundIds] = useState<string[]>([]);
@@ -89,13 +89,14 @@ export const App: React.FC = () => {
   const pendingActorsRef = useRef<Record<string, ActivePlaybackEntry>>({});
   const [playbackProgressMap, setPlaybackProgressMap] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<'all' | 'clips' | 'youtube' | 'favorites'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'clips' | 'youtube' | 'favorites' | 'audio'>('all');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
   const [listeningSoundId, setListeningSoundId] = useState<string | null>(null);
   const [stopAllFlash, setStopAllFlash] = useState(false);
   const flashTimerRef = useRef<any>(null);
   const [isRecordingClip, setIsRecordingClip] = useState(false);
+  const isRecordingClipRef = useRef(false);
   const [recordSecondsLeft, setRecordSecondsLeft] = useState(0);
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [isControlPanelCollapsed, setIsControlPanelCollapsed] = useState(false);
@@ -124,6 +125,7 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<'sounds' | 'clips'>('sounds');
   const [videoClips, setVideoClips] = useState<VideoClipItem[]>([]);
   const [activePlayingVideo, setActivePlayingVideo] = useState<VideoClipItem | null>(null);
+  const [openVideoInTrimMode, setOpenVideoInTrimMode] = useState(false);
 
   // Automatic Startup Update Modal State
   const [startupUpdate, setStartupUpdate] = useState<any | null>(null);
@@ -189,6 +191,8 @@ export const App: React.FC = () => {
 
   // Live playback progress polling loop (throttled smoothly at ~15fps when sounds are playing to prevent overlay lag)
   useEffect(() => {
+    if (isStandaloneOverlay) return;
+
     let intervalId: any;
     if (activeSoundIds.length > 0) {
       intervalId = setInterval(() => {
@@ -204,13 +208,13 @@ export const App: React.FC = () => {
           return changed ? progress : prev;
         });
 
-        if (window.soundboardAPI?.sendIpcCommand && !isStandaloneOverlay) {
+        if (window.soundboardAPI?.sendIpcCommand) {
           window.soundboardAPI.sendIpcCommand('sync-progress-map', progress);
         }
       }, 66);
     } else {
       setPlaybackProgressMap({});
-      if (window.soundboardAPI?.sendIpcCommand && !isStandaloneOverlay) {
+      if (window.soundboardAPI?.sendIpcCommand) {
         window.soundboardAPI.sendIpcCommand('sync-progress-map', {});
       }
     }
@@ -297,7 +301,7 @@ export const App: React.FC = () => {
           window.soundboardAPI.loadVideoClips ? window.soundboardAPI.loadVideoClips() : Promise.resolve([]),
         ]);
 
-        let effectiveSettings = savedSettings ? { ...DEFAULT_SETTINGS, ...savedSettings } : DEFAULT_SETTINGS;
+        let effectiveSettings = savedSettings ? { ...DEFAULT_SETTINGS, ...savedSettings, recordSource: 'all' as const } : DEFAULT_SETTINGS;
         const themeDef = getTheme(savedSettings?.theme, savedSettings?.accentColor);
         effectiveSettings = {
           ...effectiveSettings,
@@ -659,7 +663,6 @@ export const App: React.FC = () => {
       cleanupOverlay();
       cleanupRecord();
       cleanupVideoClip();
-      cleanupTriggerClip();
       cleanupActiveSync();
       cleanupPausedSync();
       cleanupSettingsSync();
@@ -949,27 +952,49 @@ export const App: React.FC = () => {
     }
   };
 
-  // Instant Replay Clip of the Last N Seconds
+  // Instant Replay Clip of the Last N Seconds (uses refs so global hotkeys never read stale duration/state)
   const handleStartRecordClip = async () => {
-    if (isRecordingClip) return;
-    const duration = settings.recordDuration || 5;
+    if (isRecordingClipRef.current) return;
+    const duration = settingsRef.current?.recordDuration || 5;
+    isRecordingClipRef.current = true;
     setIsRecordingClip(true);
     window.soundboardAPI?.sendIpcCommand?.('sync-recording-clip', true);
 
     try {
-      // Instantly extracts the previous N seconds from the rolling PCM buffer
-      const clip = await audioEngine.clipLastSeconds(duration);
-      setIsRecordingClip(false);
-      window.soundboardAPI?.sendIpcCommand?.('sync-recording-clip', false);
+      const title = `Clipped (${duration}s) ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      let saved: { filePath: string; audioData: string; duration: number; title: string } | null = null;
 
-      if (window.soundboardAPI?.saveRecordedAudio) {
-        const title = `Clipped (${duration}s) ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
-        const saved = await window.soundboardAPI.saveRecordedAudio({
+      // Primary: Native WASAPI dual-stream ring buffer (100% mic + screen, zero WebRTC overhead)
+      if (window.soundboardAPI?.replaySaveAudioClip) {
+        const nativeRes = await window.soundboardAPI.replaySaveAudioClip({
+          durationSeconds: duration,
+          title,
+        });
+        if (nativeRes?.success && nativeRes.filePath) {
+          saved = {
+            filePath: nativeRes.filePath,
+            audioData: nativeRes.audioData || '',
+            duration: nativeRes.duration || duration,
+            title: nativeRes.title || title,
+          };
+        }
+      }
+
+      // Fallback: Renderer Web Audio rolling buffer
+      if (!saved && window.soundboardAPI?.saveRecordedAudio) {
+        const clip = await audioEngine.clipLastSeconds(duration);
+        saved = await window.soundboardAPI.saveRecordedAudio({
           base64: clip.base64,
           duration: clip.duration,
           title,
         });
+      }
 
+      isRecordingClipRef.current = false;
+      setIsRecordingClip(false);
+      window.soundboardAPI?.sendIpcCommand?.('sync-recording-clip', false);
+
+      if (saved) {
         const newSound: SoundItem = {
           id: `sound_${Date.now()}_${Math.random().toString(36).substring(7)}`,
           title: saved.title,
@@ -999,24 +1024,29 @@ export const App: React.FC = () => {
         setSelectedSoundId(newSound.id);
       }
     } catch (err) {
+      isRecordingClipRef.current = false;
       setIsRecordingClip(false);
       window.soundboardAPI?.sendIpcCommand?.('sync-recording-clip', false);
       console.error('Clip last seconds failed:', err);
     }
   };
 
-  // Medal-like Screen/Game Video Clip Trigger
-  const handleTriggerVideoClip = async () => {
+  // Medal-like Screen/Game Video Clip Trigger (uses ref so global hotkeys always get latest duration)
+  const handleTriggerVideoClip = async (): Promise<boolean> => {
     try {
-      const dur = settings.videoClipDuration || 30;
+      const dur = settingsRef.current?.videoClipDuration || 30;
       videoClipper.setDuration(dur);
       const res = await videoClipper.clipLastSeconds();
       if (res.success && res.clip) {
-        setVideoClips((prev) => [res.clip, ...prev.filter((c) => c.id !== res.clip.id)]);
+        const savedClip = res.clip;
+        setVideoClips((prev) => [savedClip, ...prev.filter((c) => c.id !== savedClip.id)]);
         setActiveView('clips');
+        return true;
       }
+      return false;
     } catch (err) {
       console.error('Trigger video clip failed:', err);
+      return false;
     }
   };
 
@@ -1061,7 +1091,7 @@ export const App: React.FC = () => {
       dateAdded: Date.now(),
     }));
 
-    const merged = [...newItems, ...sounds];
+    const merged = [...newItems, ...soundsRef.current];
     updateAndSaveSounds(merged);
     if (newItems.length > 0) {
       setSelectedSoundId(newItems[0].id);
@@ -1186,7 +1216,7 @@ export const App: React.FC = () => {
       dateAdded: Date.now(),
       playCount: 0,
     };
-    setSounds((prev) => [newSound, ...prev]);
+    updateAndSaveSounds([newSound, ...soundsRef.current]);
     setSelectedSoundId(newSound.id);
   };
 
@@ -1266,6 +1296,9 @@ export const App: React.FC = () => {
         matchFilter = s.source === 'clip' || s.title.toLowerCase().startsWith('clipped');
       } else if (activeFilter === 'youtube') {
         matchFilter = isYouTubeSound(s);
+      } else if (activeFilter === 'audio') {
+        const isClip = s.source === 'clip' || s.title.toLowerCase().startsWith('clipped');
+        matchFilter = s.source === 'local' || (!isClip && !isYouTubeSound(s));
       }
 
       return matchSearch && matchFilter;
@@ -1330,7 +1363,7 @@ export const App: React.FC = () => {
           micProjectionVolume={settings.micInputVolume}
           hearMyself={settings.hearMyself}
           recordDuration={settings.videoClipDuration || settings.recordDuration || 30}
-          recordSource={settings.recordSource || 'screen'}
+          recordSource="all"
           onToggleHearMyself={handleToggleHearMyself}
           onStartRecordClip={() => {
             if (window.soundboardAPI?.sendIpcCommand) {
@@ -1440,8 +1473,8 @@ export const App: React.FC = () => {
           }
         }
       }}
-      style={{ backgroundColor: settings.enableFrostedGlass !== false ? 'rgba(9, 11, 16, 0.78)' : '#090b10' }}
-      className="flex flex-col h-screen w-screen overflow-hidden text-white transition-colors duration-200"
+      style={{ backgroundColor: '#0b0b0d' }}
+      className="app-shell-root flex flex-col h-screen w-screen overflow-hidden text-white transition-colors duration-200"
     >
       {/* 36px TitleBar */}
       <TitleBar
@@ -1452,91 +1485,19 @@ export const App: React.FC = () => {
         onOpenDeletedArchive={() => setIsRestoreModalOpen(true)}
       />
 
-      {/* Main Container below TitleBar: Floating Navigation Rail + Main Workspace */}
+      {/* Main Container below TitleBar: Flush Edge-to-Edge Workspace */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Floating Frosted Glass Navigation Rail */}
-        <aside className="frosted-sidebar my-3 ml-3.5 mb-3 h-[calc(100%-24px)] w-13 min-w-[52px] rounded-2xl bg-white/[0.04] backdrop-blur-2xl border border-white/[0.14] shadow-[0_16px_40px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.12)] flex flex-col items-center justify-between py-3.5 select-none z-40 shrink-0">
-          <div className="flex flex-col items-center gap-2">
-            {/* Sound Library Icon */}
-            <button
-              onClick={() => setActiveView('sounds')}
-              title="Sound Library"
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                activeView === 'sounds'
-                  ? 'bg-accent/15 text-accent border border-accent/40 shadow-xs backdrop-blur-md'
-                  : 'text-slate-400 hover:text-white hover:bg-white/[0.08]'
-              }`}
-            >
-              <Music size={17} />
-            </button>
-
-            {/* Video Library Icon */}
-            <button
-              onClick={() => setActiveView('clips')}
-              title="Video Library"
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                activeView === 'clips'
-                  ? 'bg-accent/15 text-accent border border-accent/40 shadow-xs backdrop-blur-md'
-                  : 'text-slate-400 hover:text-white hover:bg-white/[0.08]'
-              }`}
-            >
-              <Video size={17} />
-            </button>
-          </div>
-
-          {/* Bottom Rail: Phone Remote, Archive & Settings */}
-          <div className="flex flex-col items-center gap-2">
-            {/* Phone Remote Deck */}
-            <button
-              onClick={() => setIsRemoteModalOpen(true)}
-              title={
-                remoteStatus?.running
-                  ? `Phone Remote (${remoteStatus.connectedClients} connected) — ${remoteStatus.primaryUrl}`
-                  : 'Phone Remote Deck'
-              }
-              className="w-9 h-9 rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer relative"
-            >
-              <Smartphone size={16} />
-              {remoteStatus?.running && (
-                <span
-                  className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ring-2 ring-[#090b10] ${
-                    remoteStatus.connectedClients > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-sky-400/80'
-                  }`}
-                />
-              )}
-            </button>
-
-            {/* Deleted Archive */}
-            <button
-              onClick={() => setIsRestoreModalOpen(true)}
-              title={deletedSounds.length > 0 ? `Deleted sounds archive (${deletedSounds.length})` : 'Deleted sounds archive'}
-              className="w-9 h-9 rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer relative"
-            >
-              <Trash2 size={16} />
-              {deletedSounds.length > 0 && (
-                <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full bg-rose-500 text-white font-mono text-[9px] font-bold tabular-nums">
-                  {deletedSounds.length}
-                </span>
-              )}
-            </button>
-
-            {/* Settings */}
-            <button
-              onClick={() => setIsSettingsModalOpen(true)}
-              title="Settings"
-              className="w-9 h-9 rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <Settings size={17} />
-            </button>
-          </div>
-        </aside>
-
-        {/* Main Content Area (Floating alongside the sidebar) */}
-        <div className="frosted-workspace flex-1 flex flex-col overflow-hidden my-3 mr-3.5 ml-2.5 rounded-2xl border border-white/[0.1] bg-white/[0.02] shadow-[0_12px_36px_rgba(0,0,0,0.5),inset_0_1px_0_0_rgba(255,255,255,0.08)]">
+        {/* Main Content Area */}
+        <div className="frosted-workspace flex-1 flex flex-col overflow-hidden bg-transparent">
           {/* Top Command Shelf */}
           <CommandBar
             activeView={activeView}
-            onChangeView={setActiveView}
+            onChangeView={(v) => {
+              setActiveView(v);
+              if (v === 'clips' && activeFilter !== 'all' && activeFilter !== 'favorites') {
+                setActiveFilter('all');
+              }
+            }}
             clipsCount={videoClips.length}
             totalSounds={sounds.length}
             searchQuery={searchQuery}
@@ -1578,7 +1539,7 @@ export const App: React.FC = () => {
                 ? settings.videoClipDuration || 30
                 : settings.recordDuration || 5
             }
-            recordSource={settings.recordSource || 'screen'}
+            recordSource="all"
             recordHotkey={
               activeView === 'clips'
                 ? settings.videoClipHotkey || 'F10'
@@ -1639,27 +1600,61 @@ export const App: React.FC = () => {
               }}
               className="relative flex-1 flex flex-col overflow-hidden"
             >
-              <main className="flex-1 overflow-y-auto px-7 pt-6 pb-28 select-none">
+              <main className="flex-1 overflow-y-auto px-6 pt-5 pb-36 select-none">
                 {activeView === 'clips' ? (
-                  /* Video Clips Grid (Centered 3-column layout matching Image 2) */
-                  <div className="max-w-[1400px] mx-auto w-full">
-                    {/* Header: Title + Subtitle with Sort Dropdown */}
-                    <div className="flex items-center justify-between mb-5">
-                      <div className="flex items-baseline gap-2.5">
-                        <h1 className="text-[16px] font-semibold text-white tracking-tight">Video library</h1>
-                        <span className="text-[12px] text-slate-400 tabular-nums">({filteredClips.length})</span>
+                  /* Video Library & Ombra-Style Replay Deck (scales cleanly across 1080p / 1440p / ultrawide) */
+                  <div className="w-full">
+                    {/* Live Hardware Replay Deck Bar */}
+                    <ReplayDeckBar
+                      durationSeconds={settings.videoClipDuration || 30}
+                      hotkey={settings.videoClipHotkey || 'F10'}
+                      onChangeDuration={(dur) => {
+                        videoClipper.setDuration(dur);
+                        handleSaveSettings({ ...settings, videoClipDuration: dur });
+                      }}
+                      onSaveClip={handleTriggerVideoClip}
+                    />
+
+                    {/* Filter & Sort Row */}
+                    <div className="flex items-center justify-between gap-3 mb-5">
+                      <div className="flex items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: 'All' },
+                            { id: 'favorites', label: 'Favorites' },
+                          ] as const
+                        ).map((tab) => {
+                          const isActive = activeFilter === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveFilter(tab.id);
+                                handleSaveSettings({ ...settings, activeFilter: tab.id });
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-white/[0.12] text-white font-medium'
+                                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
-                            className="h-7 px-2.5 rounded-md bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] flex items-center gap-1.5 text-slate-300 hover:text-white text-[11px] font-medium transition-colors cursor-pointer"
+                            className="h-7.5 px-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] flex items-center gap-1.5 text-slate-300 hover:text-white text-[11.5px] font-medium transition-colors cursor-pointer"
                           >
                             <span>Sort: {sortLabels[sortBy] || 'Recently added'}</span>
                             <ChevronDown size={11} className="text-slate-400" />
                           </button>
                           {showSortMenu && (
-                            <div className="absolute right-0 top-8 w-40 rounded-xl frosted-dropdown bg-[#0e1219]/50 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
+                            <div className="absolute right-0 top-9 w-40 rounded-xl frosted-dropdown bg-[#0e1219]/95 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
                               {(Object.keys(sortLabels) as SortOption[]).map((opt) => (
                                 <button
                                   key={opt}
@@ -1668,14 +1663,14 @@ export const App: React.FC = () => {
                                     handleSaveSettings({ ...settings, sortBy: opt });
                                     setShowSortMenu(false);
                                   }}
-                                  className={`w-full flex items-center justify-between px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition-colors ${
+                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11.5px] cursor-pointer transition-colors ${
                                     sortBy === opt
-                                      ? 'text-accent font-semibold'
+                                      ? 'bg-white/[0.1] text-white font-medium'
                                       : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                                   }`}
                                 >
                                   <span>{sortLabels[opt]}</span>
-                                  {sortBy === opt && <Check size={12} className="text-accent" />}
+                                  {sortBy === opt && <Check size={12} className="text-white" />}
                                 </button>
                               ))}
                             </div>
@@ -1685,26 +1680,29 @@ export const App: React.FC = () => {
                     </div>
 
                     {filteredClips.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-24 text-center space-y-3">
-                        <div className="w-16 h-16 rounded-2xl bg-theme-card-selected border border-accent/30 text-accent flex items-center justify-center shadow-lg">
-                          <Video size={28} />
+                      <div className="flex flex-col items-center justify-center py-20 text-center space-y-3 rounded-2xl border border-dashed border-white/[0.08] bg-[#10141D]/35">
+                        <div className="w-12 h-12 rounded-xl bg-white/[0.04] border border-white/[0.1] text-accent flex items-center justify-center">
+                          <Video size={22} />
                         </div>
-                        <div>
-                          <h3 className="text-theme-primary font-bold text-[16px]">No Game Clips Yet</h3>
-                          <p className="text-[12px] text-theme-secondary max-w-sm mt-1 leading-relaxed">
-                            Press <span className="font-mono font-bold text-accent">[{settings.videoClipHotkey || 'F10'}]</span> anytime in-game or click the <span className="text-accent font-semibold">Video Clip</span> button above to capture gameplay moments!
+                        <div className="space-y-1">
+                          <h3 className="text-slate-100 font-semibold text-[15px]">No saved clips yet</h3>
+                          <p className="text-[12.5px] text-slate-400 max-w-sm leading-relaxed">
+                            Press <kbd className="px-1.5 py-0.5 rounded bg-white/[0.08] font-mono text-[11px] text-white">{settings.videoClipHotkey || 'F10'}</kbd> anytime or click Save clip above to capture the last {settings.videoClipDuration || 30} seconds.
                           </p>
                         </div>
                       </div>
                     ) : (
-                      /* Centered 3 Columns Grid */
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      /* Responsive Media Grid (scales cleanly from 1080p to 1440p/4K) */
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5">
                         {filteredClips.map((clip) => (
                           <ClipCard
                             key={clip.id}
                             clip={clip}
                             accentColor={settings.accentColor}
-                            onClick={() => setActivePlayingVideo(clip)}
+                            onClick={() => {
+                              setOpenVideoInTrimMode(false);
+                              setActivePlayingVideo(clip);
+                            }}
                             onToggleFavorite={async () => {
                               if (window.soundboardAPI?.toggleFavoriteVideoClip) {
                                 await window.soundboardAPI.toggleFavoriteVideoClip(clip.id);
@@ -1717,6 +1715,12 @@ export const App: React.FC = () => {
                               if (window.soundboardAPI?.showItemInFolder) {
                                 window.soundboardAPI.showItemInFolder(clip.filePath);
                               }
+                            }}
+                            onCopyFile={async () => {
+                              if (window.soundboardAPI?.copyFileToClipboard) {
+                                return await window.soundboardAPI.copyFileToClipboard(clip.filePath);
+                              }
+                              return false;
                             }}
                             onRename={async (newTitle) => {
                               if (window.soundboardAPI?.renameVideoClip) {
@@ -1736,7 +1740,10 @@ export const App: React.FC = () => {
                                 }
                               }
                             }}
-                            onTrim={() => setActivePlayingVideo(clip)}
+                            onTrim={() => {
+                              setOpenVideoInTrimMode(true);
+                              setActivePlayingVideo(clip);
+                            }}
                             onDelete={async () => {
                               if (window.soundboardAPI?.deleteVideoClip) {
                                 await window.soundboardAPI.deleteVideoClip(clip.id);
@@ -1749,25 +1756,68 @@ export const App: React.FC = () => {
                     )}
                   </div>
                 ) : (
-                  /* Sounds Grid View matching Image 1 */
-                  <div>
-                    {/* Header: Title + Subtitle with Sort Dropdown */}
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="flex items-baseline gap-2.5">
-                        <h1 className="text-[16px] font-semibold text-white tracking-tight">Sound library</h1>
-                        <span className="text-[12px] text-slate-400 tabular-nums">({filteredSounds.length})</span>
+                  /* Sounds Library: Unified Filter + Sort Row & Single Recently-Added Grid */
+                  <div className="space-y-5">
+                    {/* Unified Filter Row (All / Favorites / Clips / Audio / YouTube / Trash) + Sort on the same row */}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-1 flex-wrap" role="tablist" aria-label="Sound filters">
+                        {(
+                          [
+                            { id: 'all', label: 'All' },
+                            { id: 'favorites', label: 'Favorites' },
+                            { id: 'clips', label: 'Clips' },
+                            { id: 'audio', label: 'Audio' },
+                            { id: 'youtube', label: 'YouTube' },
+                          ] as const
+                        ).map((tab) => {
+                          const isActive = activeFilter === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={isActive}
+                              onClick={() => {
+                                setActiveFilter(tab.id);
+                                handleSaveSettings({ ...settings, activeFilter: tab.id });
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-white/[0.12] text-white font-medium'
+                                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+
+                        {/* Quiet Trash Tab after YouTube with Neutral Count Badge */}
+                        <button
+                          type="button"
+                          onClick={() => setIsRestoreModalOpen(true)}
+                          className="px-3 py-1.5 rounded-lg text-[12px] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <span>Trash</span>
+                          {deletedSounds.length > 0 && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-white/[0.08] text-slate-300 font-mono text-[10.5px] tabular-nums">
+                              {deletedSounds.length}
+                            </span>
+                          )}
+                        </button>
                       </div>
+
                       <div className="flex items-center gap-2">
                         <div className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
-                            className="h-7 px-2.5 rounded-md bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] flex items-center gap-1.5 text-slate-300 hover:text-white text-[11px] font-medium transition-colors cursor-pointer"
+                            className="h-7.5 px-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] flex items-center gap-1.5 text-slate-300 hover:text-white text-[11.5px] font-medium transition-colors cursor-pointer"
                           >
                             <span>Sort: {sortLabels[sortBy] || 'Recently added'}</span>
                             <ChevronDown size={11} className="text-slate-400" />
                           </button>
                           {showSortMenu && (
-                            <div className="absolute right-0 top-8 w-40 rounded-xl frosted-dropdown bg-[#0e1219]/50 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
+                            <div className="absolute right-0 top-9 w-40 rounded-xl frosted-dropdown bg-[#0e1219]/95 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
                               {(Object.keys(sortLabels) as SortOption[]).map((opt) => (
                                 <button
                                   key={opt}
@@ -1776,14 +1826,14 @@ export const App: React.FC = () => {
                                     handleSaveSettings({ ...settings, sortBy: opt });
                                     setShowSortMenu(false);
                                   }}
-                                  className={`w-full flex items-center justify-between px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition-colors ${
+                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11.5px] cursor-pointer transition-colors ${
                                     sortBy === opt
-                                      ? 'text-accent font-semibold'
+                                      ? 'bg-white/[0.1] text-white font-medium'
                                       : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                                   }`}
                                 >
                                   <span>{sortLabels[opt]}</span>
-                                  {sortBy === opt && <Check size={12} className="text-accent" />}
+                                  {sortBy === opt && <Check size={12} className="text-white" />}
                                 </button>
                               ))}
                             </div>
@@ -1794,9 +1844,9 @@ export const App: React.FC = () => {
                           type="button"
                           onClick={() => setIsControlPanelCollapsed((prev) => !prev)}
                           title={isControlPanelCollapsed ? 'Show side panel' : 'Collapse side panel'}
-                          className={`h-7 px-2 rounded-md border flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                          className={`h-7.5 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
                             isControlPanelCollapsed
-                              ? 'bg-accent/15 border-accent/40 text-accent'
+                              ? 'bg-white/[0.12] border-white/[0.2] text-white'
                               : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.08] text-slate-300 hover:text-white'
                           }`}
                         >
@@ -1805,75 +1855,61 @@ export const App: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* 5-Column Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 content-start auto-rows-max items-start">
-                      {filteredSounds.map((sound) => (
-                        <SoundCard
-                          key={sound.id}
-                          sound={sound}
-                          isSelected={selectedSoundId === sound.id}
-                          isPlaying={activeSoundIds.includes(sound.id)}
-                          playingActor={activePlaybacks.find((p) => p.soundId === sound.id) || null}
-                          playbackProgress={playbackProgressMap[sound.id] || 0}
-                          accentColor={settings.accentColor}
-                          isListeningHotkey={listeningSoundId === sound.id}
-                          onSelect={() => {
-                            setSelectedSoundId(sound.id);
-                          }}
-                          onPlay={() => {
-                            handlePlaySound(sound);
-                          }}
-                          onToggleFavorite={(e) => {
-                            e.stopPropagation();
-                            handleUpdateSound({
-                              ...sound,
-                              isFavorite: !sound.isFavorite,
-                            });
-                          }}
-                          onDelete={(e) => {
-                            e.stopPropagation();
-                            setSelectedSoundId(sound.id);
-                            setIsDeleteModalOpen(true);
-                          }}
-                          onStartListeningHotkey={() => {
-                            setSelectedSoundId(sound.id);
-                            setListeningSoundId(sound.id);
-                          }}
-                          onClearHotkey={() => {
-                            handleUpdateSound({
-                              ...sound,
-                              hotkey: '',
-                            });
-                          }}
-                        />
-                      ))}
-
-                      {/* "+ Add" Tile */}
-                      <div
-                        onClick={() => setIsYouTubeModalOpen(true)}
-                        className="group aspect-[4/3] rounded-xl border border-white/[0.08] hover:border-accent/40 bg-white/[0.03] hover:bg-white/[0.07] backdrop-blur-md flex flex-col items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs"
-                        title="Add new sound"
-                      >
-                        <div className="w-8 h-8 rounded-lg bg-accent text-slate-950 flex items-center justify-center transition-transform group-hover:scale-105 shadow-xs">
-                          <Plus size={16} strokeWidth={2.5} />
-                        </div>
-                        <span className="text-[11.5px] font-medium text-slate-400 group-hover:text-white transition-colors">
-                          Add sound
-                        </span>
+                    {/* Unified Grid — All Sound & Waveform Clip Cards in Exact Sort Order */}
+                    {filteredSounds.length > 0 ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 content-start auto-rows-max items-start">
+                        {filteredSounds.map((sound) => (
+                          <SoundCard
+                            key={sound.id}
+                            sound={sound}
+                            isSelected={selectedSoundId === sound.id}
+                            isPlaying={activeSoundIds.includes(sound.id)}
+                            playingActor={activePlaybacks.find((p) => p.soundId === sound.id) || null}
+                            accentColor={settings.accentColor}
+                            isListeningHotkey={listeningSoundId === sound.id}
+                            onSelect={() => setSelectedSoundId(sound.id)}
+                            onPlay={() => handlePlaySound(sound)}
+                            onToggleFavorite={(e) => {
+                              e.stopPropagation();
+                              handleUpdateSound({ ...sound, isFavorite: !sound.isFavorite });
+                            }}
+                            onDelete={(e) => {
+                              e.stopPropagation();
+                              setSelectedSoundId(sound.id);
+                              setIsDeleteModalOpen(true);
+                            }}
+                            onStartListeningHotkey={() => {
+                              setSelectedSoundId(sound.id);
+                              setListeningSoundId(sound.id);
+                            }}
+                            onClearHotkey={() => handleUpdateSound({ ...sound, hotkey: '' })}
+                          />
+                        ))}
                       </div>
-                    </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-20 text-center space-y-2.5 rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.015]">
+                        <h3 className="text-[14px] font-medium text-slate-200">No sounds in this filter</h3>
+                        <p className="text-[12px] text-slate-400">
+                          Click Add sound above or drop audio files anywhere in the window.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </main>
 
-              {/* Bottom Dock Control Pod */}
+              {/* Bottom Dock Player Bar (Shows playing or selected sound + Phone connected status chip) */}
               <div className="absolute bottom-0 left-0 right-0 pointer-events-none z-50 [isolation:isolate]">
                 {(() => {
-                  const activeSound =
+                  const playingSound =
                     activeSoundIds.length > 0
                       ? sounds.find((s) => s.id === activeSoundIds[activeSoundIds.length - 1]) || null
                       : null;
-                  const progress = activeSound ? playbackProgressMap[activeSound.id] || 0 : 0;
+                  const playerSound = playingSound || selectedSound;
+                  const isPlayerSoundPlaying = !!(playerSound && activeSoundIds.includes(playerSound.id));
+                  const progress =
+                    playerSound && isPlayerSoundPlaying ? playbackProgressMap[playerSound.id] || 0 : 0;
+
                   return (
                     <div className="pointer-events-auto relative z-10 [isolation:isolate]">
                       <BottomToolbar
@@ -1888,33 +1924,42 @@ export const App: React.FC = () => {
                           handleSaveSettings({ ...settings, micInputVolume: vol });
                         }}
                         accentColor={settings.accentColor}
-                        activeSound={activeSound}
+                        activeSound={playerSound}
+                        isActiveSoundPlaying={isPlayerSoundPlaying}
                         playbackProgress={progress}
                         isPaused={
-                          activeSound
-                            ? pausedSoundIds.includes(activeSound.id) || audioEngine.isPaused(activeSound.id)
+                          playerSound && isPlayerSoundPlaying
+                            ? pausedSoundIds.includes(playerSound.id) || audioEngine.isPaused(playerSound.id)
                             : false
                         }
+                        onPlaySelectedSound={() => {
+                          if (playerSound) {
+                            handlePlaySound(playerSound);
+                          }
+                        }}
                         onStopSound={() => {
-                          if (activeSound) {
-                            audioEngine.stopSound(activeSound.id);
+                          if (playerSound) {
+                            audioEngine.stopSound(playerSound.id);
                           }
                         }}
                         onSeekSound={(prog) => {
-                          if (activeSound) {
-                            audioEngine.seekSound(activeSound.id, prog);
+                          if (playerSound) {
+                            audioEngine.seekSound(playerSound.id, prog);
                           }
                         }}
                         onSkipSound={(delta) => {
-                          if (activeSound) {
-                            audioEngine.skipSound(activeSound.id, delta);
+                          if (playerSound) {
+                            audioEngine.skipSound(playerSound.id, delta);
                           }
                         }}
                         onTogglePause={() => {
-                          if (activeSound) {
-                            audioEngine.togglePlayPauseSound(activeSound.id);
+                          if (playerSound) {
+                            audioEngine.togglePlayPauseSound(playerSound.id);
                           }
                         }}
+                        phoneConnectedCount={remoteStatus?.connectedClients || 0}
+                        phoneServerRunning={!!remoteStatus?.running}
+                        onOpenPhoneRemote={() => setIsRemoteModalOpen(true)}
                       />
                     </div>
                   );
@@ -2099,7 +2144,7 @@ export const App: React.FC = () => {
           micProjectionVolume={settings.micInputVolume}
           hearMyself={settings.hearMyself}
           recordDuration={settings.videoClipDuration || settings.recordDuration || 30}
-          recordSource={settings.recordSource || 'screen'}
+          recordSource="all"
           onToggleHearMyself={handleToggleHearMyself}
           onStartRecordClip={handleTriggerVideoClip}
           onChangeRecordDuration={(dur) => {
@@ -2159,7 +2204,7 @@ export const App: React.FC = () => {
                   </span>
                 </h3>
                 <p className="text-[11px] text-theme-muted">
-                  An update for Prism Soundboard is ready to download
+                  An update for PRISM is ready to download
                 </p>
               </div>
               <button
@@ -2203,7 +2248,7 @@ export const App: React.FC = () => {
                 </div>
                 <p className="text-[11px] text-theme-muted">
                   {updateProgressPercent >= 100
-                    ? 'Launching setup and restarting Prism Soundboard...'
+                    ? 'Launching setup and restarting PRISM...'
                     : 'The app will close and update automatically when finished.'}
                 </p>
               </div>
@@ -2277,11 +2322,36 @@ export const App: React.FC = () => {
         <VideoPlayerModal
           clip={activePlayingVideo}
           accentColor={settings.accentColor}
-          onClose={() => setActivePlayingVideo(null)}
+          initialTrimMode={openVideoInTrimMode}
+          onClose={() => {
+            setActivePlayingVideo(null);
+            setOpenVideoInTrimMode(false);
+          }}
           onOpenFolder={() => {
             if (window.soundboardAPI?.showItemInFolder) {
               window.soundboardAPI.showItemInFolder(activePlayingVideo.filePath);
             }
+          }}
+          onCopyFile={async () => {
+            if (window.soundboardAPI?.copyFileToClipboard) {
+              return await window.soundboardAPI.copyFileToClipboard(activePlayingVideo.filePath);
+            }
+            return false;
+          }}
+          onRename={async (newTitle) => {
+            if (window.soundboardAPI?.renameVideoClip) {
+              await window.soundboardAPI.renameVideoClip(activePlayingVideo.id, newTitle);
+            }
+            setVideoClips((prev) =>
+              prev.map((c) => (c.id === activePlayingVideo.id ? { ...c, title: newTitle } : c))
+            );
+            setActivePlayingVideo((prev) => (prev ? { ...prev, title: newTitle } : null));
+          }}
+          onDelete={async () => {
+            if (window.soundboardAPI?.deleteVideoClip) {
+              await window.soundboardAPI.deleteVideoClip(activePlayingVideo.id);
+            }
+            setVideoClips((prev) => prev.filter((c) => c.id !== activePlayingVideo.id));
           }}
           onExtractToSoundboard={async () => {
             if (window.soundboardAPI?.extractAudioFromVideoClip) {
@@ -2295,23 +2365,22 @@ export const App: React.FC = () => {
             }
           }}
           onSaveTrimmedClip={async (startSec, endSec, saveAsNew) => {
-            // Trim and update clip duration / boundaries
-            if (saveAsNew) {
-              const newClipItem: VideoClipItem = {
-                ...activePlayingVideo,
-                id: `clip_${Date.now()}`,
-                title: `${activePlayingVideo.title} (Trimmed)`,
-                duration: endSec - startSec,
-                dateAdded: Date.now(),
-              };
-              setVideoClips((prev) => [newClipItem, ...prev]);
-              setActivePlayingVideo(newClipItem);
-            } else {
-              setVideoClips((prev) =>
-                prev.map((c) =>
-                  c.id === activePlayingVideo.id ? { ...c, duration: endSec - startSec } : c
-                )
-              );
+            if (window.soundboardAPI?.trimVideoClip) {
+              const trimmed = await window.soundboardAPI.trimVideoClip({
+                clipId: activePlayingVideo.id,
+                startSec,
+                endSec,
+                saveAsNew,
+              });
+              if (trimmed) {
+                if (saveAsNew) {
+                  setVideoClips((prev) => [trimmed, ...prev.filter((c) => c.id !== trimmed.id)]);
+                  setActivePlayingVideo(trimmed);
+                } else {
+                  setVideoClips((prev) => prev.map((c) => (c.id === trimmed.id ? trimmed : c)));
+                  setActivePlayingVideo(trimmed);
+                }
+              }
             }
           }}
         />

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { VideoClipItem } from '../types';
 import {
   X,
@@ -11,16 +11,29 @@ import {
   Scissors,
   Music,
   FolderOpen,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Trash2,
 } from 'lucide-react';
 
 interface VideoPlayerModalProps {
   clip: VideoClipItem;
   accentColor: string;
+  initialTrimMode?: boolean;
   onClose: () => void;
   onExtractToSoundboard: () => void;
   onOpenFolder: () => void;
+  onCopyFile?: () => Promise<boolean>;
+  onRename?: (newTitle: string) => void;
+  onDelete?: () => Promise<void> | void;
   onSaveTrimmedClip?: (startSec: number, endSec: number, saveAsNew: boolean) => Promise<void>;
 }
+
+const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2];
+const TICK_COUNT = 36;
 
 export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   clip,
@@ -28,110 +41,112 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   onClose,
   onExtractToSoundboard,
   onOpenFolder,
+  onCopyFile,
+  onRename,
+  onDelete,
   onSaveTrimmedClip,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(clip.duration || 0);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [showSaveMenu, setShowSaveMenu] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isFillMode, setIsFillMode] = useState(false);
-  const [showControls, setShowControls] = useState(true);
+  const [showOverlayChrome, setShowOverlayChrome] = useState(true);
   const hideTimerRef = useRef<any>(null);
 
-  const [isTrimming, setIsTrimming] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(clip.duration || 15);
+  const [draggingHandle, setDraggingHandle] = useState<'start' | 'end' | 'playhead' | null>(null);
   const [isSavingTrim, setIsSavingTrim] = useState(false);
 
-  const accent = accentColor || 'var(--accent-color)';
+  const [justCopiedFile, setJustCopiedFile] = useState(false);
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(clip.title);
 
-  const formatTime = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
+  const accent = accentColor || 'var(--accent-color)';
+  const frameStep = 1 / (clip.fps || 60);
+
+  useEffect(() => {
+    setTitleDraft(clip.title);
+    setDuration(clip.duration || 0);
+    setTrimStart(0);
+    setTrimEnd(clip.duration || 15);
+  }, [clip.id, clip.title, clip.duration]);
+
+  const formatTimePrecise = (sec: number) => {
+    const safe = Math.max(0, sec || 0);
+    const m = Math.floor(safe / 60);
+    const s = Math.floor(safe % 60);
+    const cs = Math.floor((safe % 1) * 100);
+    return `${m}:${s < 10 ? '0' : ''}${s}.${cs < 10 ? '0' : ''}${cs}`;
+  };
+
+  const formatTimeShort = (sec: number) => {
+    const safe = Math.max(0, sec || 0);
+    const m = Math.floor(safe / 60);
+    const s = Math.floor(safe % 60);
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
+  const isTrimmed = duration > 0 && (trimStart > 0.05 || trimEnd < duration - 0.05);
+
   const handlePointerActivity = () => {
-    setShowControls(true);
+    setShowOverlayChrome(true);
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    if (isFullscreen && isPlaying) {
+    if (isPlaying) {
       hideTimerRef.current = setTimeout(() => {
-        setShowControls(false);
-      }, 2500);
+        setShowOverlayChrome(false);
+      }, 2200);
     }
   };
 
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const isFull = !!document.fullscreenElement;
-      setIsFullscreen(isFull);
-      if (!isFull) {
-        setShowControls(true);
+  const seekTo = useCallback(
+    (t: number) => {
+      const clamped = Math.max(0, Math.min(duration || 0, t));
+      setCurrentTime(clamped);
+      if (videoRef.current) {
+        videoRef.current.currentTime = clamped;
       }
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
-  }, []);
+    },
+    [duration]
+  );
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isFullscreen) {
-          document.exitFullscreen().catch(() => {});
-          setIsFullscreen(false);
-        } else {
-          onClose();
-        }
+  const stepFrame = useCallback(
+    (deltaFrames: number) => {
+      if (!videoRef.current) return;
+      if (!videoRef.current.paused) {
+        videoRef.current.pause();
+        setIsPlaying(false);
       }
-      if (e.key === 'f' || e.key === 'F') {
-        toggleFullscreen();
-      }
-      if (e.key === ' ') {
-        e.preventDefault();
-        togglePlayPause();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFullscreen, isPlaying]);
+      seekTo(videoRef.current.currentTime + deltaFrames * frameStep);
+    },
+    [frameStep, seekTo]
+  );
 
-  const togglePlayPause = () => {
+  const togglePlayPause = useCallback(() => {
     if (!videoRef.current) return;
     if (videoRef.current.paused) {
+      if (videoRef.current.currentTime < trimStart || videoRef.current.currentTime >= trimEnd - 0.05) {
+        videoRef.current.currentTime = trimStart;
+      }
       videoRef.current.play().catch(() => {});
       setIsPlaying(true);
     } else {
       videoRef.current.pause();
       setIsPlaying(false);
-      setShowControls(true);
+      setShowOverlayChrome(true);
     }
-  };
+  }, [trimStart, trimEnd]);
 
-  const handleTimeUpdate = () => {
-    if (!videoRef.current) return;
-    const cur = videoRef.current.currentTime;
-    setCurrentTime(cur);
-
-    if (isTrimming && cur >= trimEnd) {
-      videoRef.current.currentTime = trimStart;
-      videoRef.current.play().catch(() => {});
-    }
-  };
-
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
-    setCurrentTime(val);
-    if (videoRef.current) {
-      videoRef.current.currentTime = val;
-    }
-  };
-
-  const toggleFullscreen = () => {
+  const toggleFullscreen = useCallback(() => {
     if (!containerRef.current) return;
     if (!document.fullscreenElement) {
       containerRef.current.requestFullscreen().catch(() => {});
@@ -140,14 +155,107 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       document.exitFullscreen().catch(() => {});
       setIsFullscreen(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = (document.activeElement as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'Escape') {
+        if (isFullscreen) {
+          document.exitFullscreen().catch(() => {});
+          setIsFullscreen(false);
+        } else {
+          onClose();
+        }
+      } else if (e.key === 'f' || e.key === 'F') {
+        toggleFullscreen();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.key === ',' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepFrame(e.shiftKey ? -30 : -1);
+      } else if (e.key === '.' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepFrame(e.shiftKey ? 30 : 1);
+      } else if (e.key === 'i' || e.key === 'I') {
+        setTrimStart(Math.min(currentTime, Math.max(0, trimEnd - 0.25)));
+      } else if (e.key === 'o' || e.key === 'O') {
+        setTrimEnd(Math.max(currentTime, Math.min(duration, trimStart + 0.25)));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isFullscreen, onClose, toggleFullscreen, togglePlayPause, stepFrame, currentTime, trimStart, trimEnd, duration]);
+
+  // Unified timeline dragging (trim handles & playhead)
+  useEffect(() => {
+    if (!draggingHandle) return;
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!timelineRef.current || !duration) return;
+      const rect = timelineRef.current.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const t = ratio * duration;
+
+      if (draggingHandle === 'playhead') {
+        seekTo(Math.max(trimStart, Math.min(trimEnd, t)));
+      } else if (draggingHandle === 'start') {
+        const clamped = Math.min(t, trimEnd - 0.25);
+        setTrimStart(clamped);
+        seekTo(clamped);
+      } else if (draggingHandle === 'end') {
+        const clamped = Math.max(t, trimStart + 0.25);
+        setTrimEnd(clamped);
+        seekTo(clamped);
+      }
+    };
+    const handlePointerUp = () => setDraggingHandle(null);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [draggingHandle, duration, trimStart, trimEnd, seekTo]);
+
+  const handleTimeUpdate = () => {
+    if (!videoRef.current) return;
+    const cur = videoRef.current.currentTime;
+    setCurrentTime(cur);
+
+    if (cur >= trimEnd && trimEnd > trimStart) {
+      videoRef.current.currentTime = trimStart;
+      if (!videoRef.current.paused) {
+        videoRef.current.play().catch(() => {});
+      }
+    }
+  };
+
+  const handleCopyFileClick = async () => {
+    if (!onCopyFile) return;
+    const ok = await onCopyFile();
+    if (ok) {
+      setJustCopiedFile(true);
+      setTimeout(() => setJustCopiedFile(false), 1800);
+    }
   };
 
   const handleSaveTrim = async (saveAsNew: boolean) => {
-    if (!onSaveTrimmedClip) return;
+    if (!onSaveTrimmedClip || isSavingTrim) return;
+    setShowSaveMenu(false);
     setIsSavingTrim(true);
     try {
       await onSaveTrimmedClip(trimStart, trimEnd, saveAsNew);
-      setIsTrimming(false);
     } catch (e) {
       console.error('Trim error:', e);
     } finally {
@@ -155,247 +263,233 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     }
   };
 
+  const commitTitle = () => {
+    setIsEditingTitle(false);
+    if (titleDraft.trim() && titleDraft.trim() !== clip.title && onRename) {
+      onRename(titleDraft.trim());
+    } else {
+      setTitleDraft(clip.title);
+    }
+  };
+
+  const safeDur = duration > 0 ? duration : 1;
+  const playheadPct = Math.min(100, Math.max(0, (currentTime / safeDur) * 100));
+  const startPct = Math.min(100, Math.max(0, (trimStart / safeDur) * 100));
+  const endPct = Math.min(100, Math.max(startPct, (trimEnd / safeDur) * 100));
+
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       onMouseMove={handlePointerActivity}
       className={`fixed inset-0 z-[100] flex items-center justify-center select-none ${
-        isFullscreen ? 'p-0 bg-black' : 'p-6 frosted-backdrop bg-black/40 animate-in fade-in duration-150'
+        isFullscreen ? 'p-0 bg-black' : 'p-5 bg-black/75 backdrop-blur-md'
       }`}
     >
       <div
         ref={containerRef}
-        onMouseMove={handlePointerActivity}
-        className={`relative w-full flex flex-col shadow-2xl transition-all duration-150 ${
+        onClick={() => {
+          setShowSpeedMenu(false);
+          setShowSaveMenu(false);
+        }}
+        style={
           isFullscreen
-            ? 'w-screen h-screen max-w-none max-h-none rounded-none border-none p-0 m-0 bg-black'
-            : 'max-w-5xl frosted-modal bg-[#0e1219]/45 backdrop-blur-2xl border border-white/[0.14] rounded-3xl overflow-hidden max-h-[92vh] shadow-[0_25px_80px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.12)]'
+            ? undefined
+            : {
+                backgroundColor: 'var(--theme-bg-surface, #0e1219)',
+                borderColor: 'var(--theme-border, rgba(255,255,255,0.1))',
+              }
+        }
+        className={`relative flex flex-col shadow-2xl overflow-hidden ${
+          isFullscreen
+            ? 'w-screen h-screen rounded-none border-none bg-black'
+            : 'w-[min(92vw,1680px)] rounded-2xl border max-h-[92vh]'
         }`}
       >
-        {/* Top Header Bar */}
-        <div
-          className={`transition-opacity duration-200 z-30 flex items-center justify-between text-white ${
-            isFullscreen
-              ? `absolute top-0 left-0 right-0 h-14 px-6 bg-gradient-to-b from-black/90 to-transparent ${
-                  showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-                }`
-              : 'h-16 px-6 frosted-modal-chrome border-b border-white/[0.08] relative z-20'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            <span className="font-semibold text-[13.5px] text-white truncate max-w-md tracking-tight">
-              {clip.title}
-            </span>
-            <span className="text-[11.5px] font-mono text-slate-400 tabular-nums">
-              {formatTime(duration)}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onExtractToSoundboard}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 hover:text-white text-[11px] font-medium border border-white/[0.08] transition-colors cursor-pointer"
-            >
-              <Music size={12} className="text-accent" />
-              <span>Extract audio</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenFolder}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 hover:text-white text-[11px] font-medium border border-white/[0.08] transition-colors cursor-pointer"
-            >
-              <FolderOpen size={12} className="text-accent" />
-              <span>Open folder</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsTrimming(!isTrimming);
-                if (!isTrimming) {
-                  setTrimStart(0);
-                  setTrimEnd(duration);
-                }
-              }}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
-                isTrimming
-                  ? 'bg-accent/20 border-accent/60 text-accent'
-                  : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 hover:text-white border-white/[0.08]'
-              }`}
-            >
-              <Scissors size={12} />
-              <span>Trim</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer ml-1"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-
-        {/* Video Canvas Element */}
+        {/* Edge-to-Edge Video Canvas (with subtle floating top title & close on hover) */}
         <div
           onClick={togglePlayPause}
           onDoubleClick={toggleFullscreen}
-          className={`relative bg-black flex items-center justify-center cursor-pointer overflow-hidden ${
-            isFullscreen ? 'absolute inset-0 w-full h-full z-10' : 'flex-1 min-h-[360px]'
-          }`}
+          className="relative bg-black flex-1 min-h-[380px] flex items-center justify-center cursor-pointer overflow-hidden"
         >
+          {/* Floating Minimal Top Bar (fades out cleanly during playback) */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-200 ${
+              showOverlayChrome || !isPlaying || isEditingTitle
+                ? 'opacity-100 pointer-events-auto'
+                : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            {isEditingTitle ? (
+              <input
+                type="text"
+                value={titleDraft}
+                autoFocus
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={commitTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitTitle();
+                  if (e.key === 'Escape') {
+                    setIsEditingTitle(false);
+                    setTitleDraft(clip.title);
+                  }
+                }}
+                className="bg-black/80 border border-white/25 rounded-lg px-2.5 py-1 text-[13px] font-medium text-white outline-none w-64"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => onRename && setIsEditingTitle(true)}
+                title={onRename ? 'Click to rename' : clip.title}
+                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/75 backdrop-blur-md border border-white/[0.08] text-[12.5px] font-medium text-white/90 hover:text-white truncate max-w-sm transition-colors cursor-pointer"
+              >
+                {clip.title}
+              </button>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
+                className="w-8 h-8 rounded-lg bg-black/50 hover:bg-black/80 backdrop-blur-md border border-white/[0.08] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                title="Close (Esc)"
+                className="w-8 h-8 rounded-lg bg-black/50 hover:bg-black/80 backdrop-blur-md border border-white/[0.08] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+
           <video
             ref={videoRef}
             src={`file:///${clip.filePath.replace(/\\/g, '/')}`}
             autoPlay
+            loop
             playsInline
             onTimeUpdate={handleTimeUpdate}
             onLoadedMetadata={() => {
               if (videoRef.current) {
-                setDuration(videoRef.current.duration);
-                setTrimEnd(videoRef.current.duration);
+                const d = videoRef.current.duration;
+                setDuration(d);
+                setTrimStart(0);
+                setTrimEnd(d);
               }
             }}
             onPlay={() => setIsPlaying(true)}
             onPause={() => setIsPlaying(false)}
-            className={`transition-all duration-150 ${
-              isFullscreen
-                ? `w-full h-full max-h-none max-w-none ${isFillMode ? 'object-cover' : 'object-contain'}`
-                : `w-full max-h-[64vh] ${isFillMode ? 'object-cover' : 'object-contain'}`
-            }`}
+            className={`w-full ${isFullscreen ? 'h-full' : 'max-h-[75vh]'} object-contain`}
           />
-
-          {!isPlaying && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none">
-              <div className="w-14 h-14 rounded-full bg-black/80 border border-white/20 flex items-center justify-center text-white shadow-2xl">
-                <Play size={22} className="ml-1 fill-white" />
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Trimming Bar */}
-        {isTrimming && (
-          <div className="p-3.5 frosted-modal-chrome bg-white/[0.03] border-t border-white/[0.08] space-y-2 z-30">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-white font-medium flex items-center gap-1.5">
-                <Scissors size={13} className="text-accent" />
-                <span>Video trimming range</span>
-              </span>
-              <span className="text-accent font-mono font-medium tabular-nums">
-                {formatTime(trimStart)} – {formatTime(trimEnd)} ({(trimEnd - trimStart).toFixed(1)}s)
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="flex-1 space-y-1">
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="range"
-                    min="0"
-                    max={duration}
-                    step="0.1"
-                    value={trimStart}
-                    onChange={(e) => {
-                      const v = Math.min(parseFloat(e.target.value), trimEnd - 0.5);
-                      setTrimStart(v);
-                      if (videoRef.current) videoRef.current.currentTime = v;
-                    }}
-                    style={{ accentColor: accent }}
-                    className="w-full cursor-pointer"
-                  />
-                  <input
-                    type="range"
-                    min="0"
-                    max={duration}
-                    step="0.1"
-                    value={trimEnd}
-                    onChange={(e) => {
-                      const v = Math.max(parseFloat(e.target.value), trimStart + 0.5);
-                      setTrimEnd(v);
-                      if (videoRef.current) videoRef.current.currentTime = v;
-                    }}
-                    style={{ accentColor: accent }}
-                    className="w-full cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isSavingTrim}
-                  onClick={() => handleSaveTrim(false)}
-                  className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-white font-medium text-[11px] border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  Overwrite
-                </button>
-                <button
-                  type="button"
-                  disabled={isSavingTrim}
-                  onClick={() => handleSaveTrim(true)}
-                  className="px-3 py-1.5 rounded-lg font-medium text-[11px] text-slate-950 bg-accent hover:brightness-110 active:scale-95 transition-all cursor-pointer shadow-xs disabled:opacity-50"
-                >
-                  Save as new
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Video Scrubber & Playback Controls Bar */}
+        {/* Theme-Matched Bottom Timeline + Control Deck */}
         <div
-          className={`transition-opacity duration-200 z-30 flex flex-col gap-2 ${
-            isFullscreen
-              ? `absolute bottom-0 left-0 right-0 p-5 bg-gradient-to-t from-black/95 to-transparent ${
-                  showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-                }`
-              : 'p-3.5 frosted-modal-chrome bg-white/[0.025] border-t border-white/[0.08]'
-          }`}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            backgroundColor: isFullscreen ? '#000000' : 'var(--theme-bg-surface, #0e1219)',
+            borderColor: 'var(--theme-border, rgba(255,255,255,0.08))',
+          }}
+          className="px-5 pt-3 pb-3.5 border-t flex flex-col gap-2.5 shrink-0"
         >
-          {/* Progress Slider */}
-          <div className="relative flex items-center">
-            <input
-              type="range"
-              min="0"
-              max={duration || 1}
-              step="0.05"
-              value={currentTime}
-              onChange={handleSeek}
-              style={{ accentColor: accent }}
-              className="w-full h-1 bg-white/10 rounded-full appearance-none cursor-pointer focus:outline-none"
-            />
+          {/* Always-Active Trim Timeline with Tick Marks */}
+          <div className="flex flex-col gap-1">
+            <div
+              ref={timelineRef}
+              onPointerDown={(e) => {
+                if (!timelineRef.current || !duration) return;
+                const rect = timelineRef.current.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const t = Math.max(trimStart, Math.min(trimEnd, ratio * duration));
+                seekTo(t);
+                setDraggingHandle('playhead');
+              }}
+              className="relative h-6 flex items-center cursor-pointer touch-none"
+            >
+              {/* Dimmed Full Track */}
+              <div className="relative w-full h-[5px] rounded-full bg-white/[0.14]">
+                {/* Active Selected Trim Range (Matched to App Accent) */}
+                <div
+                  className="absolute inset-y-0 rounded-full"
+                  style={{
+                    left: `${startPct}%`,
+                    width: `${Math.max(0, endPct - startPct)}%`,
+                    backgroundColor: accent,
+                  }}
+                />
+              </div>
+
+              {/* Left Trim Handle */}
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  setDraggingHandle('start');
+                }}
+                title="Drag start to trim (I)"
+                style={{ left: `${startPct}%`, backgroundColor: accent }}
+                className="absolute -translate-x-1/2 w-2.5 h-5 rounded-full shadow-[0_0_8px_rgba(0,0,0,0.85)] cursor-ew-resize z-20 hover:scale-y-110 transition-transform"
+              />
+
+              {/* Right Trim Handle */}
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  setDraggingHandle('end');
+                }}
+                title="Drag end to trim (O)"
+                style={{ left: `${endPct}%`, backgroundColor: accent }}
+                className="absolute -translate-x-1/2 w-2.5 h-5 rounded-full shadow-[0_0_8px_rgba(0,0,0,0.85)] cursor-ew-resize z-20 hover:scale-y-110 transition-transform"
+              />
+
+              {/* Live Playhead Indicator */}
+              <div
+                style={{ left: `${playheadPct}%`, borderColor: accent }}
+                className="absolute -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 shadow-md pointer-events-none z-10"
+              />
+            </div>
+
+            {/* Subtle Timeline Tick Marks (matching Ombra's ruler) */}
+            <div className="flex items-center justify-between px-0.5 pointer-events-none">
+              {Array.from({ length: TICK_COUNT }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`w-px ${i % 6 === 0 ? 'h-1.5 bg-white/30' : 'h-1 bg-white/12'}`}
+                />
+              ))}
+            </div>
           </div>
 
-          <div className="flex items-center justify-between">
-            {/* Left Controls: Play, Time, Volume */}
-            <div className="flex items-center gap-3">
+          {/* Single Row Transport & Action Controls (Exact Ombra Layout) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+            {/* Left Cluster: Play, Volume, Timecode, Speed, Frame Step, Extract */}
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={togglePlayPause}
-                className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
+                title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                className="w-7 h-7 rounded-md hover:bg-white/[0.08] text-white/90 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
               >
-                {isPlaying ? <Pause size={14} /> : <Play size={14} className="ml-0.5 fill-current" />}
+                {isPlaying ? <Pause size={15} /> : <Play size={15} className="ml-0.5 fill-current" />}
               </button>
 
-              <div className="flex items-center gap-1 font-mono text-[11px] font-medium text-white tabular-nums">
-                <span>{formatTime(currentTime)}</span>
-                <span className="text-slate-500">/</span>
-                <span className="text-slate-400">{formatTime(duration)}</span>
-              </div>
-
-              {/* Volume Slider */}
-              <div className="flex items-center gap-2 pl-3 border-l border-white/[0.08]">
+              {/* Mute + compact inline volume */}
+              <div className="group/vol flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
-                    const newMuted = !isMuted;
-                    setIsMuted(newMuted);
-                    if (videoRef.current) videoRef.current.muted = newMuted;
+                    const nextMuted = !isMuted;
+                    setIsMuted(nextMuted);
+                    if (videoRef.current) videoRef.current.muted = nextMuted;
                   }}
-                  className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  title={isMuted ? 'Unmute' : 'Mute'}
+                  className="w-7 h-7 rounded-md hover:bg-white/[0.08] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   {isMuted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
                 </button>
@@ -415,35 +509,198 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                     }
                   }}
                   style={{ accentColor: accent }}
-                  className="w-16 h-1 bg-white/10 rounded-full appearance-none cursor-pointer"
+                  className="w-14 h-1 bg-white/15 rounded-full cursor-pointer hidden sm:block"
                 />
               </div>
-            </div>
 
-            {/* Right Controls: Fit/Fill Toggle & Fullscreen */}
-            <div className="flex items-center gap-1.5">
+              {/* Crisp Monospace Timecode */}
+              <span className="font-mono text-[12px] text-white/90 tabular-nums px-1">
+                {formatTimePrecise(currentTime)}{' '}
+                <span className="text-white/40">/ {formatTimeShort(duration)}</span>
+              </span>
+
+              {/* Speed Dropdown Pill */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowSpeedMenu((v) => !v);
+                    setShowSaveMenu(false);
+                  }}
+                  className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-[12px] font-mono text-white/90 flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span>{playbackRate}×</span>
+                  <ChevronDown size={12} className="text-white/50" />
+                </button>
+                {showSpeedMenu && (
+                  <div
+                    style={{ backgroundColor: 'var(--theme-bg-card, #131822)', borderColor: 'var(--theme-border, rgba(255,255,255,0.14))' }}
+                    className="absolute left-0 bottom-9 w-24 rounded-lg border p-1 shadow-2xl z-50 flex flex-col gap-0.5"
+                  >
+                    {SPEED_OPTIONS.map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => {
+                          setPlaybackRate(spd);
+                          if (videoRef.current) videoRef.current.playbackRate = spd;
+                          setShowSpeedMenu(false);
+                        }}
+                        className={`px-2.5 py-1 rounded text-[11.5px] font-mono text-left cursor-pointer ${
+                          playbackRate === spd
+                            ? 'bg-white/[0.12] text-white font-semibold'
+                            : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                        }`}
+                      >
+                        {spd}×
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Frame Step Buttons */}
+              <div className="hidden md:flex items-center gap-0.5 pl-1">
+                <button
+                  type="button"
+                  onClick={() => stepFrame(-1)}
+                  title="Previous frame (,)"
+                  className="w-6 h-7 rounded-md hover:bg-white/[0.08] text-white/60 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepFrame(1)}
+                  title="Next frame (.)"
+                  className="w-6 h-7 rounded-md hover:bg-white/[0.08] text-white/60 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+
+              {/* Extract Audio to Soundboard Pill */}
               <button
                 type="button"
-                onClick={() => setIsFillMode(!isFillMode)}
-                title={isFillMode ? 'Switch to fit' : 'Switch to fill'}
-                className={`px-2 h-7 rounded-md border flex items-center justify-center text-[10.5px] font-medium transition-colors cursor-pointer ${
-                  isFillMode
-                    ? 'bg-accent/20 border-accent/60 text-accent'
-                    : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-slate-300 hover:text-white'
-                }`}
+                onClick={onExtractToSoundboard}
+                title="Extract audio into your Soundboard"
+                className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-[12px] text-white/85 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <span>{isFillMode ? 'Fill' : 'Fit'}</span>
+                <Music size={12} className="text-accent" />
+                <span className="hidden sm:inline">Extract sound</span>
               </button>
+            </div>
+
+            {/* Right Cluster: Save trimmed split button, Copy, Show in folder, Delete */}
+            <div className="flex items-center gap-2">
+              {onSaveTrimmedClip && (
+                <div className="relative flex items-center">
+                  <button
+                    type="button"
+                    disabled={isSavingTrim || !isTrimmed}
+                    onClick={() => handleSaveTrim(true)}
+                    className="h-8 px-3 rounded-l-lg bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.12] text-[12px] font-medium text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Scissors size={13} />
+                    <span>{isSavingTrim ? 'Saving...' : 'Save trimmed'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSavingTrim || !isTrimmed}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowSaveMenu((v) => !v);
+                      setShowSpeedMenu(false);
+                    }}
+                    className="h-8 px-2 rounded-r-lg bg-white/[0.07] hover:bg-white/[0.13] border border-l-0 border-white/[0.12] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <ChevronDown size={12} />
+                  </button>
+
+                  {showSaveMenu && (
+                    <div
+                      style={{ backgroundColor: 'var(--theme-bg-card, #131822)', borderColor: 'var(--theme-border, rgba(255,255,255,0.14))' }}
+                      className="absolute right-0 bottom-10 w-40 rounded-lg border p-1 shadow-2xl z-50 flex flex-col gap-0.5 text-[12px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSaveTrim(true)}
+                        className="px-2.5 py-1.5 rounded text-left text-slate-200 hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                      >
+                        Save as new clip
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveTrim(false)}
+                        className="px-2.5 py-1.5 rounded text-left text-slate-200 hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                      >
+                        Overwrite original
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {onCopyFile && (
+                <button
+                  type="button"
+                  onClick={handleCopyFileClick}
+                  className={`h-8 px-3 rounded-lg border text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    justCopiedFile
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.12] text-white/90 hover:text-white'
+                  }`}
+                >
+                  {justCopiedFile ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{justCopiedFile ? 'Copied' : 'Copy'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
-                onClick={toggleFullscreen}
-                title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
-                className="w-7 h-7 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer"
+                onClick={onOpenFolder}
+                className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-[12px] font-medium text-white/90 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                <FolderOpen size={13} />
+                <span className="hidden sm:inline">Show in folder</span>
               </button>
+
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onDelete();
+                    onClose();
+                  }}
+                  title="Delete clip"
+                  className="w-8 h-8 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
             </div>
+          </div>
+
+          {/* Subtle Helper Caption */}
+          <div className="flex items-center justify-between text-[11px] text-white/40">
+            <span>
+              {isTrimmed
+                ? `Selection: ${formatTimePrecise(trimStart)} – ${formatTimePrecise(trimEnd)} (${(trimEnd - trimStart).toFixed(1)}s)`
+                : 'Drag the ends of the timeline to trim'}
+            </span>
+            {isTrimmed && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTrimStart(0);
+                  setTrimEnd(duration);
+                }}
+                className="text-white/55 hover:text-white transition-colors cursor-pointer"
+              >
+                Reset trim
+              </button>
+            )}
           </div>
         </div>
       </div>

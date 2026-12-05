@@ -360,7 +360,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               type="button"
               onClick={handleOpenMainApp}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white text-[11px] font-medium transition-colors cursor-pointer"
-              title="Open full Prism Soundboard desktop app"
+              title="Open full PRISM desktop app"
             >
               <ExternalLink size={12} className="text-accent" />
               <span>Open app</span>
