@@ -59,7 +59,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "PRISM"
+      "shortcutName": "PRISM",
+      "include": "build/installer.nsh"
     }
   },
   "dependencies": {

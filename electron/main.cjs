@@ -2005,7 +2005,7 @@ function fetchLatestGitHubRelease() {
       hostname: 'api.github.com',
       path: `/repos/${owner}/${repo}/releases/latest`,
       headers: {
-        'User-Agent': 'Prism-Soundboard-App',
+        'User-Agent': 'PRISM-App',
         'Accept': 'application/vnd.github.v3+json',
       },
     };
@@ -2119,7 +2119,7 @@ ipcMain.handle('download-and-install-update', async (event, downloadUrl) => {
   return new Promise((resolve) => {
     try {
       const tempDir = app.getPath('temp');
-      const installerFileName = `Prism_Soundboard_Setup_Update_${Date.now()}.exe`;
+      const installerFileName = `PRISM_Setup_Update_${Date.now()}.exe`;
       const installerPath = path.join(tempDir, installerFileName);
       const fileStream = fs.createWriteStream(installerPath);
 
