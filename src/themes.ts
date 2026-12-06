@@ -25,27 +25,27 @@ export interface ThemeDefinition {
 
 export const DARK_THEME: ThemeDefinition = {
   id: 'dark',
-  name: 'Dark',
-  description: 'Neutral carbon dark surfaces with crisp white highlights',
+  name: 'Obsidian',
+  description: 'Deep obsidian surfaces with crisp white highlights',
   badge: 'Default',
-  accent: '#f4f4f5',
-  accentHover: '#ffffff',
-  accentSoft: 'rgba(244, 244, 245, 0.12)',
-  bgApp: '#0b0b0d',
-  bgSurface: '#121215',
-  bgCard: '#161619',
-  bgCardHover: '#1c1c20',
-  bgCardSelected: '#222227',
-  bgSidebar: '#0b0b0d',
-  bgHeader: '#0b0b0d',
-  bgInput: '#18181c',
-  border: 'rgba(255, 255, 255, 0.08)',
-  borderHover: 'rgba(255, 255, 255, 0.16)',
-  borderHighlight: '#f4f4f5',
-  textPrimary: '#f4f4f5',
-  textSecondary: '#a1a1aa',
-  textMuted: '#71717a',
-  tagColor: '#f4f4f5',
+  accent: '#ffffff',
+  accentHover: '#f4f4f5',
+  accentSoft: 'rgba(255, 255, 255, 0.10)',
+  bgApp: '#060608',
+  bgSurface: '#0e0e11',
+  bgCard: '#111114',
+  bgCardHover: '#16161b',
+  bgCardSelected: '#1a1a20',
+  bgSidebar: '#09090b',
+  bgHeader: '#060608',
+  bgInput: '#0d0d10',
+  border: 'rgba(255, 255, 255, 0.065)',
+  borderHover: 'rgba(255, 255, 255, 0.14)',
+  borderHighlight: '#ffffff',
+  textPrimary: '#f5f5f7',
+  textSecondary: '#9e9ea9',
+  textMuted: '#7e7e8a',
+  tagColor: '#ffffff',
 };
 
 export const THEMES: ThemeDefinition[] = [DARK_THEME];
@@ -69,8 +69,8 @@ export function getTheme(_idOrName?: string, customAccent?: string): ThemeDefini
   };
 }
 
-export function getContrastColor(hex?: string): '#0b0b0d' | '#ffffff' {
-  if (!hex || !hex.startsWith('#')) return '#0b0b0d';
+export function getContrastColor(hex?: string): '#060608' | '#ffffff' {
+  if (!hex || !hex.startsWith('#')) return '#060608';
   let clean = hex.slice(1).trim();
   if (clean.length === 3) {
     clean = clean
@@ -78,13 +78,13 @@ export function getContrastColor(hex?: string): '#0b0b0d' | '#ffffff' {
       .map((c) => c + c)
       .join('');
   }
-  if (clean.length !== 6) return '#0b0b0d';
+  if (clean.length !== 6) return '#060608';
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '#0b0b0d';
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '#060608';
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-  return luminance > 150 ? '#0b0b0d' : '#ffffff';
+  return luminance > 150 ? '#060608' : '#ffffff';
 }
 
 export function applyThemeToDom(theme: ThemeDefinition = DARK_THEME): void {

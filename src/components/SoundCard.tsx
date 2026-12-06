@@ -28,17 +28,6 @@ interface SoundCardProps {
   onClearHotkey?: () => void;
 }
 
-function formatTimestamp(ts?: number): string {
-  if (!ts) return 'Today';
-  const d = new Date(ts);
-  const now = new Date();
-  const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
-  const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (diffDays === 0) return timeStr;
-  if (diffDays === 1) return 'Yesterday';
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
 const WaveformThumbnail: React.FC<{
   sound: SoundItem;
   isPlaying: boolean;
@@ -68,39 +57,25 @@ const WaveformThumbnail: React.FC<{
 
   const width = 280;
   const height = 210;
-  const padX = 22;
+  const padX = 28;
   const usableW = width - padX * 2;
   const step = usableW / peaks.length;
-  const barW = Math.max(2.5, step * 0.48);
+  const barW = Math.max(4, step * 0.44);
   const midY = height / 2;
   const maxHalfH = height * 0.28;
 
   return (
-    <div
-      className="w-full h-full relative"
-      style={{
-        background:
-          'radial-gradient(ellipse at 50% 45%, rgba(255,255,255,0.055) 0%, rgba(255,255,255,0.022) 60%, rgba(255,255,255,0.01) 100%)',
-      }}
-    >
+    <div className="w-full h-full relative bg-[#09090c]">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="none"
         className="w-full h-full block pointer-events-none"
         aria-hidden="true"
       >
-        <line
-          x1={padX}
-          y1={midY}
-          x2={width - padX}
-          y2={midY}
-          stroke="rgba(255,255,255,0.06)"
-          strokeWidth="1"
-        />
         {peaks.map((amp, i) => {
-          const halfH = Math.max(2, amp * maxHalfH);
+          const halfH = Math.max(3, amp * maxHalfH);
           const x = padX + i * step + (step - barW) / 2;
-          const opacity = isPlaying ? 0.62 : isSelected ? 0.22 + amp * 0.34 : 0.14 + amp * 0.28;
+          const opacity = isPlaying ? 0.9 : isSelected ? 0.42 + amp * 0.4 : 0.28 + amp * 0.36;
           return (
             <rect
               key={i}
@@ -108,9 +83,10 @@ const WaveformThumbnail: React.FC<{
               y={midY - halfH}
               width={barW}
               height={halfH * 2}
-              rx={barW / 2}
-              fill="#e2e8f0"
+              rx={2}
+              fill="#ffffff"
               fillOpacity={Number(opacity.toFixed(2))}
+              className="transition-[fill-opacity] duration-200 ease-out"
             />
           );
         })}
@@ -131,9 +107,6 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
   const hasRealArt = !!sound.thumbnail;
   const isClip = isClipSound(sound);
   const displayTitle = formatSoundDisplayTitle(sound);
-  const subtitle = hasRealArt
-    ? sound.author || 'YouTube'
-    : formatTimestamp(sound.dateAdded);
   const accent = accentColor || 'var(--accent-color)';
 
   return (
@@ -144,32 +117,31 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
         onSelect();
         onPlay();
       }}
-      className="group relative flex flex-col cursor-pointer select-none"
+      className="group relative flex flex-col select-none"
     >
       <div
         style={
           isSelected
             ? {
                 borderColor: accent,
-                boxShadow: `0 0 0 1px ${accent}40`,
               }
             : undefined
         }
-        className={`frosted-card relative flex flex-col p-2.5 rounded-2xl border transition-colors duration-150 overflow-hidden ${
+        className={`frosted-card relative flex flex-col p-2 rounded-[20px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] overflow-hidden ${
           isSelected
-            ? 'bg-white/[0.06]'
+            ? 'bg-[#1a1a20]'
             : isPlaying
-            ? 'bg-white/[0.06] border-white/[0.24]'
-            : 'bg-white/[0.03] hover:bg-white/[0.055] border-white/[0.08] hover:border-white/[0.16]'
+            ? 'bg-[#16161b] border-white/[0.24]'
+            : 'bg-[#111114] hover:bg-[#16161b] border-white/[0.065] hover:border-white/[0.14]'
         }`}
       >
-        {/* Uniform 4:3 Media Area — Real Thumbnail or Accent-Tinted Waveform on Elevated Surface */}
-        <div className="relative z-10 w-full aspect-[4/3] rounded-xl bg-white/[0.035] border border-white/[0.08] overflow-hidden flex items-center justify-center">
+        {/* 4:3 Media Area */}
+        <div className="relative z-10 w-full aspect-[4/3] rounded-[14px] bg-[#09090c] border border-white/[0.06] overflow-hidden flex items-center justify-center">
           {hasRealArt ? (
             <img
               src={sound.thumbnail}
               alt={displayTitle}
-              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200 pointer-events-none"
+              className="w-full h-full object-cover pointer-events-none"
             />
           ) : (
             <WaveformThumbnail
@@ -179,12 +151,10 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
             />
           )}
 
-          <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/65 to-transparent pointer-events-none" />
-
           {/* Center Play / Stop Overlay */}
           <div
-            className={`absolute inset-0 transition-opacity duration-150 flex items-center justify-center z-20 ${
-              isPlaying ? 'bg-black/30 opacity-100' : 'bg-black/25 opacity-0 group-hover:opacity-100'
+            className={`absolute inset-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center justify-center z-20 ${
+              isPlaying ? 'bg-black/35 opacity-100' : 'bg-black/25 opacity-0 group-hover:opacity-100'
             }`}
           >
             <button
@@ -194,8 +164,10 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
                 onSelect();
                 onPlay();
               }}
-              className="group/playbtn w-9 h-9 rounded-full bg-black/75 hover:bg-black/90 border border-white/20 text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shadow-md"
-              title={isPlaying ? 'Stop sound' : 'Play sound'}
+              aria-label={isPlaying ? 'Stop' : 'Play'}
+              className={`group/playbtn w-8.5 h-8.5 rounded-[20px] bg-black/80 hover:bg-black/95 border border-white/[0.18] text-white flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isPlaying ? 'scale-100' : 'scale-90 group-hover:scale-100'
+              }`}
             >
               {isPlaying ? (
                 <>
@@ -213,7 +185,7 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
           </div>
 
           {sound.hotkey && (
-            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-md text-[10px] font-mono text-slate-100 font-medium border border-white/[0.12] pointer-events-none z-20">
+            <div className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-[20px] bg-black/80 text-[10px] font-mono text-zinc-100 font-medium border border-white/[0.12] pointer-events-none z-20">
               {sound.hotkey}
             </div>
           )}
@@ -221,37 +193,28 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
           {isPlaying && playingActor && (
             <div
               style={{ backgroundColor: playingActor.color }}
-              title={`Playing: ${playingActor.actorName}`}
-              className="absolute top-2 right-2 w-6 h-6 rounded-full border-2 border-[#090b10] shadow-lg flex items-center justify-center text-[9.5px] font-black text-slate-950 tracking-tight z-30 pointer-events-none"
+              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-[20px] border border-[#060608] flex items-center justify-center text-[9.5px] font-black text-zinc-950 tracking-tight z-30 pointer-events-none"
             >
               {playingActor.initials}
             </div>
           )}
 
-          {/* Tiny Corner Type Icon (Scissors = Clip, Note = Local Audio) */}
           {!hasRealArt && (
-            <div
-              title={isClip ? 'Audio clip' : 'Audio file'}
-              className="absolute bottom-2 left-2 w-5.5 h-5.5 rounded-full bg-black/65 backdrop-blur-md border border-white/[0.1] flex items-center justify-center text-slate-300 z-20 pointer-events-none"
-            >
-              {isClip ? <Scissors size={10.5} /> : <Music size={10.5} />}
+            <div className="absolute bottom-1.5 left-1.5 w-5.5 h-5.5 rounded-[20px] bg-black/75 border border-white/[0.1] flex items-center justify-center text-zinc-300 z-20 pointer-events-none">
+              {isClip ? <Scissors size={10} /> : <Music size={10} />}
             </div>
           )}
 
-          {/* Subtle Frosted Duration Pill */}
-          <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/75 backdrop-blur-md border border-white/[0.12] text-[10px] font-mono text-slate-100 font-medium z-20 pointer-events-none tabular-nums">
+          <div className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-[20px] bg-black/80 border border-white/[0.12] text-[10px] font-mono text-zinc-100 font-medium z-20 pointer-events-none tabular-nums">
             {formatDuration(sound.duration)}
           </div>
         </div>
 
-        {/* Tiered Title + Muted Metadata */}
-        <div className="relative z-10 mt-2.5 px-1 flex flex-col gap-0.5">
-          <h4 className="text-[13px] font-medium text-slate-100 truncate group-hover:text-white transition-colors leading-snug">
+        {/* Concise Title */}
+        <div className="relative z-10 mt-2 px-1">
+          <h4 className="text-[12.5px] font-medium text-zinc-100 truncate leading-snug">
             {displayTitle}
           </h4>
-          <span className="text-[11px] font-normal text-slate-400 truncate tabular-nums">
-            {subtitle}
-          </span>
         </div>
       </div>
     </div>

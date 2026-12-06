@@ -1603,7 +1603,7 @@ export const App: React.FC = () => {
               <main className="flex-1 overflow-y-auto px-6 pt-5 pb-36 select-none">
                 {activeView === 'clips' ? (
                   /* Video Library & Ombra-Style Replay Deck (scales cleanly across 1080p / 1440p / ultrawide) */
-                  <div className="w-full">
+                  <div key="clips-view" className="w-full prism-view-enter">
                     {/* Live Hardware Replay Deck Bar */}
                     <ReplayDeckBar
                       durationSeconds={settings.videoClipDuration || 30}
@@ -1617,7 +1617,11 @@ export const App: React.FC = () => {
 
                     {/* Filter & Sort Row */}
                     <div className="flex items-center justify-between gap-3 mb-5">
-                      <div className="flex items-center gap-1.5">
+                      <div
+                        className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
+                        role="tablist"
+                        aria-label="Video filters"
+                      >
                         {(
                           [
                             { id: 'all', label: 'All' },
@@ -1629,14 +1633,16 @@ export const App: React.FC = () => {
                             <button
                               key={tab.id}
                               type="button"
+                              role="tab"
+                              aria-selected={isActive}
                               onClick={() => {
                                 setActiveFilter(tab.id);
                                 handleSaveSettings({ ...settings, activeFilter: tab.id });
                               }}
-                              className={`px-3 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer ${
+                              className={`h-7 px-3 rounded-[20px] text-[12px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                                 isActive
-                                  ? 'bg-white/[0.12] text-white font-medium'
-                                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                                  ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
+                                  : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
                               }`}
                             >
                               {tab.label}
@@ -1648,13 +1654,13 @@ export const App: React.FC = () => {
                         <div className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
-                            className="h-7.5 px-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] flex items-center gap-1.5 text-slate-300 hover:text-white text-[11.5px] font-medium transition-colors cursor-pointer"
+                            className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-colors"
                           >
                             <span>Sort: {sortLabels[sortBy] || 'Recently added'}</span>
-                            <ChevronDown size={11} className="text-slate-400" />
+                            <ChevronDown size={11} className="text-zinc-400" />
                           </button>
                           {showSortMenu && (
-                            <div className="absolute right-0 top-9 w-40 rounded-xl frosted-dropdown bg-[#0e1219]/95 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
+                            <div className="absolute right-0 top-9 w-40 rounded-[20px] frosted-dropdown bg-[#111115] border border-white/[0.1] p-1.5 z-50 flex flex-col gap-0.5">
                               {(Object.keys(sortLabels) as SortOption[]).map((opt) => (
                                 <button
                                   key={opt}
@@ -1663,10 +1669,10 @@ export const App: React.FC = () => {
                                     handleSaveSettings({ ...settings, sortBy: opt });
                                     setShowSortMenu(false);
                                   }}
-                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11.5px] cursor-pointer transition-colors ${
+                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[20px] text-[11.5px] transition-colors ${
                                     sortBy === opt
-                                      ? 'bg-white/[0.1] text-white font-medium'
-                                      : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                                      ? 'bg-[#1c1c22] text-white font-medium'
+                                      : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
                                   }`}
                                 >
                                   <span>{sortLabels[opt]}</span>
@@ -1757,50 +1763,55 @@ export const App: React.FC = () => {
                   </div>
                 ) : (
                   /* Sounds Library: Unified Filter + Sort Row & Single Recently-Added Grid */
-                  <div className="space-y-5">
+                  <div key="sounds-view" className="space-y-5 prism-view-enter">
                     {/* Unified Filter Row (All / Favorites / Clips / Audio / YouTube / Trash) + Sort on the same row */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-1 flex-wrap" role="tablist" aria-label="Sound filters">
-                        {(
-                          [
-                            { id: 'all', label: 'All' },
-                            { id: 'favorites', label: 'Favorites' },
-                            { id: 'clips', label: 'Clips' },
-                            { id: 'audio', label: 'Audio' },
-                            { id: 'youtube', label: 'YouTube' },
-                          ] as const
-                        ).map((tab) => {
-                          const isActive = activeFilter === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              role="tab"
-                              aria-selected={isActive}
-                              onClick={() => {
-                                setActiveFilter(tab.id);
-                                handleSaveSettings({ ...settings, activeFilter: tab.id });
-                              }}
-                              className={`px-3 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer ${
-                                isActive
-                                  ? 'bg-white/[0.12] text-white font-medium'
-                                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          );
-                        })}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <div
+                          className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
+                          role="tablist"
+                          aria-label="Sound filters"
+                        >
+                          {(
+                            [
+                              { id: 'all', label: 'All' },
+                              { id: 'favorites', label: 'Favorites' },
+                              { id: 'clips', label: 'Clips' },
+                              { id: 'audio', label: 'Audio' },
+                              { id: 'youtube', label: 'YouTube' },
+                            ] as const
+                          ).map((tab) => {
+                            const isActive = activeFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                onClick={() => {
+                                  setActiveFilter(tab.id);
+                                  handleSaveSettings({ ...settings, activeFilter: tab.id });
+                                }}
+                                className={`h-7 px-3 rounded-[20px] text-[12px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                  isActive
+                                    ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
+                                    : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                        {/* Quiet Trash Tab after YouTube with Neutral Count Badge */}
                         <button
                           type="button"
                           onClick={() => setIsRestoreModalOpen(true)}
-                          className="px-3 py-1.5 rounded-lg text-[12px] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors cursor-pointer"
+                          className="h-9 px-3 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] text-[12px] text-zinc-400 hover:text-white flex items-center gap-2 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
                         >
                           <span>Trash</span>
                           {deletedSounds.length > 0 && (
-                            <span className="px-1.5 py-0.2 rounded-full bg-white/[0.08] text-slate-300 font-mono text-[10.5px] tabular-nums">
+                            <span className="px-1.5 py-0.5 rounded-[20px] bg-[#1a1a22] border border-white/[0.08] text-zinc-200 font-mono text-[10px] leading-none tabular-nums">
                               {deletedSounds.length}
                             </span>
                           )}
@@ -1811,13 +1822,13 @@ export const App: React.FC = () => {
                         <div className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
-                            className="h-7.5 px-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] flex items-center gap-1.5 text-slate-300 hover:text-white text-[11.5px] font-medium transition-colors cursor-pointer"
+                            className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-colors"
                           >
                             <span>Sort: {sortLabels[sortBy] || 'Recently added'}</span>
-                            <ChevronDown size={11} className="text-slate-400" />
+                            <ChevronDown size={11} className="text-zinc-400" />
                           </button>
                           {showSortMenu && (
-                            <div className="absolute right-0 top-9 w-40 rounded-xl frosted-dropdown bg-[#0e1219]/95 backdrop-blur-2xl border border-white/[0.14] p-1.5 shadow-2xl z-50 flex flex-col gap-0.5">
+                            <div className="absolute right-0 top-9 w-40 rounded-[20px] frosted-dropdown bg-[#111115] border border-white/[0.1] p-1.5 z-50 flex flex-col gap-0.5">
                               {(Object.keys(sortLabels) as SortOption[]).map((opt) => (
                                 <button
                                   key={opt}
@@ -1826,10 +1837,10 @@ export const App: React.FC = () => {
                                     handleSaveSettings({ ...settings, sortBy: opt });
                                     setShowSortMenu(false);
                                   }}
-                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11.5px] cursor-pointer transition-colors ${
+                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[20px] text-[11.5px] transition-colors ${
                                     sortBy === opt
-                                      ? 'bg-white/[0.1] text-white font-medium'
-                                      : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                                      ? 'bg-[#1c1c22] text-white font-medium'
+                                      : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
                                   }`}
                                 >
                                   <span>{sortLabels[opt]}</span>
@@ -1843,11 +1854,11 @@ export const App: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setIsControlPanelCollapsed((prev) => !prev)}
-                          title={isControlPanelCollapsed ? 'Show side panel' : 'Collapse side panel'}
-                          className={`h-7.5 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                          aria-label={isControlPanelCollapsed ? 'Show panel' : 'Hide panel'}
+                          className={`h-7.5 px-2 rounded-[20px] border flex items-center gap-1.5 text-[11px] font-medium transition-colors ${
                             isControlPanelCollapsed
-                              ? 'bg-white/[0.12] border-white/[0.2] text-white'
-                              : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.08] text-slate-300 hover:text-white'
+                              ? 'bg-[#1a1a20] border-white/[0.18] text-white'
+                              : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-300 hover:text-white'
                           }`}
                         >
                           {isControlPanelCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}

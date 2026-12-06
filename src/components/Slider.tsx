@@ -149,7 +149,7 @@ export const Slider: React.FC<SliderProps> = ({
       } ${className}`}
     >
       {/* Background Track */}
-      <div className={`w-full h-1 rounded-full bg-white/[0.1] relative overflow-hidden ${trackClassName}`}>
+      <div className={`w-full h-1 rounded-full bg-white/[0.12] relative overflow-hidden ${trackClassName}`}>
         {/* Active Fill Track */}
         <div
           style={{
@@ -161,12 +161,12 @@ export const Slider: React.FC<SliderProps> = ({
         />
       </div>
 
-      {/* Modern Studio Thumb Handle */}
+      {/* Thumb Handle */}
       <div
         style={{
           left: `${percentage}%`,
         }}
-        className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-xs border border-black/20 group-hover:scale-120 active:scale-130 pointer-events-none transition-transform duration-75"
+        className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white border border-[#060608] pointer-events-none transition-transform duration-75"
       />
     </div>
   );

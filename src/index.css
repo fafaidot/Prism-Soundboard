@@ -1,27 +1,41 @@
 @import "tailwindcss";
 
+@theme {
+  --radius-xs: 20px;
+  --radius-sm: 20px;
+  --radius-md: 20px;
+  --radius-lg: 20px;
+  --radius-xl: 20px;
+  --radius-2xl: 20px;
+  --radius-3xl: 20px;
+}
+
+.rounded {
+  border-radius: 20px !important;
+}
+
 :root {
-  --accent-color: #f4f4f5;
-  --accent-hover: #ffffff;
-  --accent-soft: rgba(244, 244, 245, 0.12);
-  --accent-contrast: #0b0b0d;
+  --accent-color: #ffffff;
+  --accent-hover: #f4f4f5;
+  --accent-soft: rgba(255, 255, 255, 0.10);
+  --accent-contrast: #060608;
 
-  --theme-bg-app: #0b0b0d;
-  --theme-bg-surface: #121215;
-  --theme-bg-card: #161619;
-  --theme-bg-card-hover: #1c1c20;
-  --theme-bg-card-selected: #222227;
-  --theme-bg-sidebar: #0b0b0d;
-  --theme-bg-header: #0b0b0d;
-  --theme-bg-input: #18181c;
+  --theme-bg-app: #060608;
+  --theme-bg-surface: #0e0e11;
+  --theme-bg-card: #111114;
+  --theme-bg-card-hover: #16161b;
+  --theme-bg-card-selected: #1a1a20;
+  --theme-bg-sidebar: #09090b;
+  --theme-bg-header: #060608;
+  --theme-bg-input: #0d0d10;
 
-  --theme-border: rgba(255, 255, 255, 0.08);
-  --theme-border-hover: rgba(255, 255, 255, 0.16);
-  --theme-border-highlight: #f4f4f5;
+  --theme-border: rgba(255, 255, 255, 0.065);
+  --theme-border-hover: rgba(255, 255, 255, 0.14);
+  --theme-border-highlight: #ffffff;
 
-  --theme-text-primary: #f4f4f5;
-  --theme-text-secondary: #a1a1aa;
-  --theme-text-muted: #71717a;
+  --theme-text-primary: #f5f5f7;
+  --theme-text-secondary: #9e9ea9;
+  --theme-text-muted: #7e7e8a;
 }
 
 .bg-accent {
@@ -113,13 +127,22 @@
   user-select: none !important;
 }
 
-/* Ensure stable pointer cursor and no-drag hit-testing across all interactive elements */
-button, [role="button"], a, input[type="button"], input[type="submit"], select, .cursor-pointer {
+/* Native Windows cursor semantics: arrow cursor on controls, pointer only on true links */
+button, [role="button"], input[type="button"], input[type="submit"], select, .cursor-pointer {
+  cursor: default !important;
+  -webkit-app-region: no-drag;
+}
+
+button *, [role="button"] *, .cursor-pointer * {
+  cursor: default !important;
+}
+
+a {
   cursor: pointer !important;
   -webkit-app-region: no-drag;
 }
 
-button *, [role="button"] *, a *, .cursor-pointer * {
+a * {
   cursor: pointer !important;
 }
 
@@ -194,8 +217,8 @@ a svg, a svg *,
 }
 
 select option {
-  background-color: #0e1219;
-  color: #f8fafc;
+  background-color: #0e0e11;
+  color: #f5f5f7;
 }
 
 /* Standalone transparent overlay mode support */
@@ -217,65 +240,76 @@ html.is-overlay, html.is-overlay body, body.is-overlay {
 }
 
 body {
-  background-color: #0b0b0d !important;
+  background-color: #060608 !important;
 }
 
 aside {
-  background-color: #101013;
+  background-color: #09090b;
 }
 
 .frosted-bottom-pill {
-  background-color: #121215 !important;
-  border-color: rgba(255, 255, 255, 0.09) !important;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55) !important;
+  background-color: #0e0e11 !important;
+  border-color: rgba(255, 255, 255, 0.085) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.72) !important;
 }
 
 .frosted-card {
-  background-color: #161619 !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  background-color: #111114 !important;
+  border-color: rgba(255, 255, 255, 0.065) !important;
+  border-radius: 20px !important;
+  box-shadow: none !important;
 }
 
 .frosted-card:hover {
-  background-color: #1c1c20 !important;
-  border-color: rgba(255, 255, 255, 0.16) !important;
+  background-color: #16161b !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
 .frosted-workspace {
-  background-color: #0b0b0d !important;
+  background-color: #060608 !important;
 }
 
 .is-overlay,
 .frosted-hud,
 [data-hud-pod="true"] {
-  background: #0b0b0d !important;
-  background-color: #0b0b0d !important;
+  background: #060608 !important;
+  background-color: #060608 !important;
+  border-radius: 20px !important;
 }
 
 .frosted-backdrop {
-  background-color: rgba(0, 0, 0, 0.78) !important;
+  background-color: rgba(0, 0, 0, 0.82) !important;
+  animation: prism-backdrop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .frosted-modal {
-  background: #121215 !important;
-  background-color: #121215 !important;
-  border-color: rgba(255, 255, 255, 0.1) !important;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75) !important;
+  background: #0d0d10 !important;
+  background-color: #0d0d10 !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.85) !important;
+  animation: prism-modal-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .frosted-modal-chrome {
-  background-color: #0e0e11 !important;
+  background-color: #08080a !important;
 }
 
 .frosted-modal-panel {
-  background-color: #161619 !important;
+  background-color: #121216 !important;
+  border-radius: 20px !important;
   box-shadow: none !important;
 }
 
 .frosted-dropdown {
-  background: #161619 !important;
-  background-color: #161619 !important;
+  background: #111115 !important;
+  background-color: #111115 !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.82) !important;
+  transform-origin: top right;
+  animation: prism-menu-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 input, textarea, select {
@@ -284,8 +318,8 @@ input, textarea, select {
 }
 
 ::selection {
-  background-color: var(--accent-color, #38bdf8);
-  color: #000000;
+  background-color: var(--accent-color, #ffffff);
+  color: #060608;
 }
 
 @layer base {
@@ -298,17 +332,19 @@ input, textarea, select {
   body {
     margin: 0;
     padding: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'tnum';
-    letter-spacing: -0.011em;
+    font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif;
+    font-feature-settings: 'tnum';
+    letter-spacing: 0;
+    text-rendering: optimizeLegibility;
     overflow: hidden;
-    background-color: transparent !important;
-    color: var(--theme-text-primary, #f8fafc);
+    background-color: #060608 !important;
+    color: var(--theme-text-primary, #f5f5f7);
+    cursor: default;
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent-color, #38bdf8);
-    outline-offset: 1px;
+    outline: 2px solid var(--accent-color, #ffffff);
+    outline-offset: 2px;
   }
 }
 
@@ -323,20 +359,20 @@ input, textarea, select {
   scrollbar-width: none !important;
 }
 
-/* Minimalist studio scrollbar */
+/* Windows 11 Fluent scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 20px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .drag-region {
@@ -345,4 +381,76 @@ input, textarea, select {
 
 .no-drag-region {
   -webkit-app-region: no-drag;
+}
+
+/* Smooth Motion System */
+@keyframes prism-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes prism-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes prism-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes prism-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes prism-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.prism-view-enter {
+  animation: prism-view-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.prism-panel-enter {
+  animation: prism-panel-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

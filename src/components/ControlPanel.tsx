@@ -7,7 +7,6 @@ import {
   Music,
   Clapperboard,
   Plus,
-  Check,
   Disc,
   X,
   Pencil,
@@ -78,14 +77,11 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
 
   if (!sound) {
     return (
-      <aside className="w-[300px] min-w-[300px] h-full bg-black/20 border-l border-white/[0.08] flex flex-col items-center justify-center p-6 text-center select-none">
-        <div className="w-11 h-11 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-center mb-3 text-slate-500">
-          <Disc size={20} />
+      <aside className="w-[296px] min-w-[296px] h-full bg-[#09090b] border-l border-white/[0.065] flex flex-col items-center justify-center p-6 text-center select-none">
+        <div className="w-10 h-10 rounded-[20px] bg-[#111114] border border-white/[0.07] flex items-center justify-center mb-2.5 text-zinc-500">
+          <Disc size={18} />
         </div>
-        <h3 className="text-[13.5px] font-medium text-slate-200 mb-1">No sound selected</h3>
-        <p className="text-[12px] text-slate-400 max-w-xs leading-relaxed">
-          Select any sound to adjust volume, speed, keybinds, or trimming.
-        </p>
+        <h3 className="text-[13px] font-medium text-zinc-300">No selection</h3>
       </aside>
     );
   }
@@ -146,14 +142,14 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <aside className="w-[300px] min-w-[300px] h-full bg-white/[0.015] border-l border-white/[0.08] flex flex-col overflow-y-auto p-4 select-none gap-4">
-      {/* Top Utility Row (Quiet Neutrals) */}
+    <aside className="w-[296px] min-w-[296px] h-full bg-[#09090b] border-l border-white/[0.065] flex flex-col overflow-y-auto p-3.5 select-none gap-3.5">
+      {/* Top Utility Row */}
       <div className="grid grid-cols-4 gap-1.5">
         <button
           type="button"
           onClick={onOpenTrimmer}
-          title="Trim audio"
-          className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          aria-label="Trim"
+          className="h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-colors"
         >
           <Scissors size={14} />
         </button>
@@ -161,8 +157,8 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         <button
           type="button"
           onClick={onDuplicateSound}
-          title="Duplicate sound"
-          className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          aria-label="Duplicate"
+          className="h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-colors"
         >
           <Copy size={14} />
         </button>
@@ -170,11 +166,11 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         <button
           type="button"
           onClick={() => onUpdateSound({ ...sound, isFavorite: !sound.isFavorite })}
-          title={sound.isFavorite ? 'Remove favorite' : 'Favorite'}
-          className={`h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+          aria-label={sound.isFavorite ? 'Unfavorite' : 'Favorite'}
+          className={`h-8 rounded-[20px] border flex items-center justify-center transition-colors ${
             sound.isFavorite
               ? 'bg-amber-500/15 border-amber-500/35 text-amber-400'
-              : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-slate-400 hover:text-white'
+              : 'bg-[#111114] hover:bg-[#18181d] border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white'
           }`}
         >
           <Star size={14} className={sound.isFavorite ? 'fill-amber-400' : ''} />
@@ -183,16 +179,19 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         <button
           type="button"
           onClick={onDeleteSound}
-          title="Delete sound"
-          className="h-8 rounded-lg bg-white/[0.03] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/30 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
+          aria-label="Delete"
+          className="h-8 rounded-[20px] bg-[#111114] hover:bg-rose-500/15 border border-white/[0.07] hover:border-rose-500/35 text-zinc-400 hover:text-rose-400 flex items-center justify-center transition-colors"
         >
           <Trash2 size={14} />
         </button>
       </div>
 
-      {/* Selected Sound Header — Clear Title/Metadata Tier */}
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-lg bg-black/50 border border-white/[0.08] overflow-hidden flex items-center justify-center text-slate-400 shrink-0">
+      {/* Selected Sound Header */}
+      <div
+        key={sound.id}
+        className="prism-panel-enter flex items-center gap-2.5 p-2 rounded-[20px] bg-[#101014] border border-white/[0.07]"
+      >
+        <div className="w-10 h-10 rounded-[14px] bg-[#060608] border border-white/[0.07] overflow-hidden flex items-center justify-center text-zinc-400 shrink-0">
           {sound.thumbnail ? (
             <img
               src={sound.thumbnail}
@@ -200,49 +199,39 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
               className="w-full h-full object-cover"
             />
           ) : sound.source === 'clip' || sound.title.toLowerCase().startsWith('clipped') ? (
-            <Clapperboard size={18} className="text-slate-400" />
+            <Clapperboard size={16} className="text-zinc-400" />
           ) : (
-            <Music size={18} className="text-slate-400" />
+            <Music size={16} className="text-zinc-400" />
           )}
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <h3 className="text-[14px] font-medium text-slate-100 truncate" title={formatSoundDisplayTitle(sound)}>
-              {formatSoundDisplayTitle(sound)}
-            </h3>
-            <button
-              type="button"
-              onClick={onEditDetails}
-              title="Edit details"
-              className="p-1 text-slate-500 hover:text-white transition-colors cursor-pointer shrink-0"
-            >
-              <Pencil size={12} />
-            </button>
-          </div>
-          <p className="text-[11.5px] text-slate-400 truncate mt-0.5">
-            {sound.author || 'Audio clip'}
-          </p>
+        <div className="flex-1 min-w-0 flex items-center justify-between gap-1">
+          <h3 className="text-[13.5px] font-medium text-zinc-100 truncate">
+            {formatSoundDisplayTitle(sound)}
+          </h3>
+          <button
+            type="button"
+            onClick={onEditDetails}
+            aria-label="Rename"
+            className="p-1 rounded-[20px] text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0"
+          >
+            <Pencil size={12} />
+          </button>
         </div>
       </div>
 
-      {/* Shortcut Keybind (Neutral) */}
+      {/* Shortcut Keybind */}
       {sound.hotkey ? (
         <div className="flex items-center gap-1.5 w-full">
           <button
             type="button"
             onClick={onStartListeningHotkey}
-            className={`flex-1 h-8 px-3 rounded-lg text-[11.5px] font-mono font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer border ${
+            className={`flex-1 h-8 px-3 rounded-[20px] text-[11.5px] font-mono font-medium flex items-center justify-center gap-1.5 transition-colors border ${
               isListeningHotkey
-                ? 'bg-amber-400 border-amber-400 text-slate-950 font-semibold'
-                : 'bg-white/[0.07] border-white/[0.15] text-slate-100 hover:bg-white/[0.11]'
+                ? 'bg-amber-400 border-amber-400 text-[#060608] font-semibold'
+                : 'bg-[#15151a] border-white/[0.14] text-zinc-100 hover:bg-[#1c1c22]'
             }`}
-            title="Click to rebind shortcut"
           >
-            {isListeningHotkey ? (
-              <span>Listening for key...</span>
-            ) : (
-              <span>Key: {sound.hotkey}</span>
-            )}
+            {isListeningHotkey ? <span>Press key...</span> : <span>{sound.hotkey}</span>}
           </button>
           <button
             type="button"
@@ -250,8 +239,8 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
               e.stopPropagation();
               onClearHotkey();
             }}
-            className="w-8 h-8 rounded-lg bg-white/[0.03] border border-white/[0.08] hover:border-rose-500/40 hover:bg-rose-500/10 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            title="Remove shortcut"
+            aria-label="Clear shortcut"
+            className="w-8 h-8 rounded-[20px] bg-[#111114] border border-white/[0.07] hover:border-rose-500/40 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-400 flex items-center justify-center transition-colors shrink-0"
           >
             <X size={13} />
           </button>
@@ -260,121 +249,140 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         <button
           type="button"
           onClick={onStartListeningHotkey}
-          className={`w-full h-8 px-3 rounded-lg text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer border ${
+          className={`w-full h-8 px-3 rounded-[20px] text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors border ${
             isListeningHotkey
-              ? 'bg-amber-400 border-amber-400 text-slate-950 font-semibold'
-              : 'bg-white/[0.03] border-white/[0.08] hover:border-white/[0.16] text-slate-300 hover:text-white'
+              ? 'bg-amber-400 border-amber-400 text-[#060608] font-semibold'
+              : 'bg-[#111114] border-white/[0.075] hover:border-white/[0.15] hover:bg-[#16161b] text-zinc-300 hover:text-white'
           }`}
         >
           {isListeningHotkey ? (
-            <span>Listening for key...</span>
+            <span>Press key...</span>
           ) : (
             <>
-              <Plus size={13} className="text-slate-400" />
-              <span>Add key shortcut</span>
+              <Plus size={13} className="text-zinc-400" />
+              <span>Add shortcut</span>
             </>
           )}
         </button>
       )}
 
-      {/* Sliders: Volume & Speed (Quiet Neutral Icons) */}
-      <div className="space-y-2">
-        <div className="p-2.5 bg-white/[0.02] rounded-lg border border-white/[0.07] flex items-center gap-2">
-          <Volume2 size={13} className="text-slate-400 shrink-0" />
-          <span className="text-[11.5px] font-normal text-slate-400 w-12">Volume</span>
+      {/* Sliders: Volume & Speed */}
+      <div className="space-y-1.5">
+        <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">
+          <Volume2 size={13} className="text-zinc-400 shrink-0" />
+          <span className="text-[11.5px] font-normal text-zinc-400 w-11">Volume</span>
           <Slider
             min={0}
             max={200}
             step={1}
             value={localVolume}
-            fillColor="rgba(255, 255, 255, 0.55)"
+            fillColor="rgba(255, 255, 255, 0.88)"
             onChange={(val) => handleVolumeChange(val)}
             className="flex-1"
           />
-          <span className="font-mono text-[11px] font-medium text-slate-200 w-9 text-right tabular-nums">
+          <span className="font-mono text-[11px] font-medium text-zinc-200 w-9 text-right tabular-nums">
             {localVolume}%
           </span>
         </div>
 
-        <div className="p-2.5 bg-white/[0.02] rounded-lg border border-white/[0.07] flex items-center gap-2">
-          <SlidersHorizontal size={13} className="text-slate-400 shrink-0" />
-          <span className="text-[11.5px] font-normal text-slate-400 w-12">Speed</span>
+        <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">
+          <SlidersHorizontal size={13} className="text-zinc-400 shrink-0" />
+          <span className="text-[11.5px] font-normal text-zinc-400 w-11">Speed</span>
           <Slider
             min={0.25}
             max={2.0}
             step={0.05}
             value={localSpeed}
-            fillColor="rgba(255, 255, 255, 0.55)"
+            fillColor="rgba(255, 255, 255, 0.88)"
             onChange={(val) => handleSpeedChange(val)}
             className="flex-1"
           />
-          <span className="font-mono text-[11px] font-medium text-slate-200 w-9 text-right tabular-nums">
+          <span className="font-mono text-[11px] font-medium text-zinc-200 w-9 text-right tabular-nums">
             {localSpeed.toFixed(2)}x
           </span>
         </div>
       </div>
 
-      {/* Playback Mode (Neutral Active Pill) */}
+      {/* Playback Mode — Gliding Indicator */}
       <div>
-        <div className="text-[11.5px] font-medium text-slate-400 mb-2">
-          Playback behavior
+        <div className="text-[11.5px] font-medium text-zinc-400 mb-1.5">
+          Playback
         </div>
 
-        <div className="grid grid-cols-5 gap-1">
-          {[
-            { id: 'overlap' as ReproductionMode, label: 'Overlap', title: 'Play & Overlap' },
-            { id: 'pause' as ReproductionMode, label: 'Pause', title: 'Play & Pause' },
-            { id: 'stop' as ReproductionMode, label: 'Stop', title: 'Play & Stop' },
-            { id: 'restart' as ReproductionMode, label: 'Restart', title: 'Play & Restart' },
-            { id: 'push_loop' as ReproductionMode, label: 'Loop', title: 'Play & Loop' },
-          ].map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => handleModeChange(mode.id)}
-              title={mode.title}
-              className={`h-8 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer border flex items-center justify-center ${
-                currentMode === mode.id
-                  ? 'bg-white/[0.14] border-white/[0.24] text-white'
-                  : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
-              }`}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
+        {(() => {
+          const modes: Array<{ id: ReproductionMode; label: string }> = [
+            { id: 'overlap', label: 'Overlap' },
+            { id: 'pause', label: 'Pause' },
+            { id: 'stop', label: 'Stop' },
+            { id: 'restart', label: 'Restart' },
+            { id: 'push_loop', label: 'Loop' },
+          ];
+          const activeIdx = Math.max(0, modes.findIndex((m) => m.id === currentMode));
+          return (
+            <div className="relative grid grid-cols-5 p-1 rounded-[20px] bg-[#0d0d10] border border-white/[0.065]">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(20%-1.6px)] rounded-[20px] bg-[#1d1d24] border border-white/[0.18] transition-transform duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{ transform: `translateX(${activeIdx * 100}%)` }}
+              />
+              {modes.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => handleModeChange(mode.id)}
+                  className={`relative z-10 h-7 rounded-[20px] text-[10.5px] font-medium transition-colors duration-200 flex items-center justify-center ${
+                    currentMode === mode.id
+                      ? 'text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+          );
+        })()}
       </div>
 
-      {/* Playback Options (Neutral Checkboxes — no cyan sprawl) */}
-      <div className="space-y-1.5 pt-1">
-        <div className="text-[11.5px] font-medium text-slate-400 mb-1.5">
+      {/* Playback Options */}
+      <div className="space-y-1.5">
+        <div className="text-[11.5px] font-medium text-zinc-400 mb-1.5">
           Options
         </div>
 
         {[
           { key: 'stopOtherSounds' as const, label: 'Stop other sounds' },
           { key: 'muteOtherSounds' as const, label: 'Mute other sounds' },
-          { key: 'muteVoice' as const, label: 'Mute voice while playing' },
-          { key: 'loop' as const, label: 'Loop continuously' },
+          { key: 'muteVoice' as const, label: 'Mute mic' },
+          { key: 'loop' as const, label: 'Loop' },
         ].map(({ key, label }) => {
           const isChecked = !!(options as any)[key];
           return (
-            <div
+            <button
               key={key}
+              type="button"
+              role="switch"
+              aria-checked={isChecked}
               onClick={() => handleOptionToggle(key)}
-              className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.06] cursor-pointer transition-colors"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-[20px] bg-[#101014] hover:bg-[#16161b] border border-white/[0.065] hover:border-white/[0.12] transition-colors duration-200 text-left"
             >
-              <span className="text-[12px] text-slate-300 font-normal">{label}</span>
-              <div
-                className={`w-4 h-4 rounded flex items-center justify-center transition-colors ${
+              <span className="text-[12px] text-zinc-200 font-normal">{label}</span>
+              <span
+                className={`w-9 h-[18px] rounded-full border transition-colors duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] relative inline-flex items-center shrink-0 ${
                   isChecked
-                    ? 'bg-accent text-accent-contrast'
-                    : 'border border-white/25 bg-transparent'
+                    ? 'bg-accent border-transparent'
+                    : 'bg-transparent border-white/30'
                 }`}
               >
-                {isChecked && <Check size={11} strokeWidth={3} />}
-              </div>
-            </div>
+                <span
+                  className={`block w-3 h-3 rounded-full transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    isChecked
+                      ? 'translate-x-[19px] bg-[#060608]'
+                      : 'translate-x-[2px] bg-zinc-400'
+                  }`}
+                />
+              </span>
+            </button>
           );
         })}
       </div>

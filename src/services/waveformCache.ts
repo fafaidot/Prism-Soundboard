@@ -1,7 +1,7 @@
 // Lightweight, concurrency-limited real audio waveform peak extractor & cache.
 // Decodes each sound's actual PCM once and caches normalized bar heights for crisp SVG thumbnails.
 
-const BAR_COUNT = 36;
+const BAR_COUNT = 18;
 const MAX_CONCURRENT_DECODES = 2;
 
 const peakCache = new Map<string, number[]>();

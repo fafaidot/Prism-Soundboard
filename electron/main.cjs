@@ -670,7 +670,7 @@ function createWindow() {
     minHeight: 640,
     frame: false,
     titleBarStyle: 'hidden',
-    backgroundColor: '#0b0b0d',
+    backgroundColor: '#060608',
     icon: windowIcon,
     show: process.env.NODE_ENV === 'development' && !process.argv.includes('--hidden'),
     webPreferences: {
@@ -1099,7 +1099,7 @@ function applyFrostedGlassSetting(_enabled) {
       if (mainWindow.setBackgroundMaterial) {
         mainWindow.setBackgroundMaterial('none');
       }
-      mainWindow.setBackgroundColor('#0b0b0d');
+      mainWindow.setBackgroundColor('#060608');
     } catch (e) {}
   }
   if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -1107,7 +1107,7 @@ function applyFrostedGlassSetting(_enabled) {
       if (overlayWindow.setBackgroundMaterial) {
         overlayWindow.setBackgroundMaterial('none');
       }
-      overlayWindow.setBackgroundColor('#0b0b0d');
+      overlayWindow.setBackgroundColor('#060608');
     } catch (e) {}
   }
 }

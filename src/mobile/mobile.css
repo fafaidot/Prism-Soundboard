@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+@theme {
+  --radius-xs: 20px;
+  --radius-sm: 20px;
+  --radius-md: 20px;
+  --radius-lg: 20px;
+  --radius-xl: 20px;
+  --radius-2xl: 20px;
+  --radius-3xl: 20px;
+}
+
+.rounded {
+  border-radius: 20px !important;
+}
+
 :root {
   --accent: #38bdf8;
 }
