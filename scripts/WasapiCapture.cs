@@ -19,10 +19,18 @@ class WasapiCapture
     private const int TARGET_CHANNELS = 2;
     private const int TICK_MS = 10;
     private const int FRAMES_PER_TICK = TARGET_RATE / (1000 / TICK_MS); // 480 frames = 10ms
+    private const int SAMPLES_PER_TICK = FRAMES_PER_TICK * TARGET_CHANNELS; // 960 floats
+    private const int JITTER_PRIME_SAMPLES = SAMPLES_PER_TICK * 4; // 40ms jitter cushion
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeEndPeriod(uint uPeriod);
 
     private static volatile bool _running = true;
 
-    // Lock-free-ish thread-safe ring buffer for float stereo interleaved samples
+    // Thread-safe jitter-buffered ring buffer for float stereo interleaved samples
     private class AudioRing
     {
         private readonly float[] _buf;
@@ -30,6 +38,7 @@ class WasapiCapture
         private int _readPos = 0;
         private int _writePos = 0;
         private int _count = 0;
+        private bool _primed = false;
 
         public AudioRing(int capacitySamples)
         {
@@ -71,18 +80,47 @@ class WasapiCapture
         {
             lock (_lock)
             {
-                int avail = Math.Min(requested, _count);
-                if (avail <= 0) return 0;
-                int cap = _buf.Length;
-                int first = Math.Min(avail, cap - _readPos);
-                Array.Copy(_buf, _readPos, dst, 0, first);
-                if (first < avail)
+                if (!_primed)
                 {
-                    Array.Copy(_buf, 0, dst, first, avail - first);
+                    if (_count < JITTER_PRIME_SAMPLES) return 0;
+                    _primed = true;
                 }
-                _readPos = (_readPos + avail) % cap;
-                _count -= avail;
-                return avail;
+                if (_count < requested)
+                {
+                    // Underrun: drain remaining with smooth fade-out and re-prime 40ms
+                    int avail = _count;
+                    int cap = _buf.Length;
+                    if (avail > 0)
+                    {
+                        int first = Math.Min(avail, cap - _readPos);
+                        Array.Copy(_buf, _readPos, dst, 0, first);
+                        if (first < avail)
+                        {
+                            Array.Copy(_buf, 0, dst, first, avail - first);
+                        }
+                        for (int i = 0; i < avail; i++)
+                        {
+                            float fade = 1.0f - ((float)i / avail);
+                            dst[i] *= fade;
+                        }
+                    }
+                    _readPos = _writePos;
+                    _count = 0;
+                    _primed = false;
+                    return avail;
+                }
+                {
+                    int cap = _buf.Length;
+                    int first = Math.Min(requested, cap - _readPos);
+                    Array.Copy(_buf, _readPos, dst, 0, first);
+                    if (first < requested)
+                    {
+                        Array.Copy(_buf, 0, dst, first, requested - first);
+                    }
+                    _readPos = (_readPos + requested) % cap;
+                    _count -= requested;
+                    return requested;
+                }
             }
         }
 
@@ -93,6 +131,7 @@ class WasapiCapture
                 _readPos = 0;
                 _writePos = 0;
                 _count = 0;
+                _primed = false;
             }
         }
     }
@@ -446,7 +485,7 @@ class WasapiCapture
                             }
                             catch { }
                         }
-                        Thread.Sleep(4);
+                        Thread.Sleep(2);
                         continue;
                     }
 
@@ -599,9 +638,12 @@ class WasapiCapture
     [STAThread]
     static int Main(string[] args)
     {
-        // Hold up to 0.5 seconds of stereo float per stream (48000 * 2 * 0.5 = 48000 floats)
-        AudioRing sysRing = new AudioRing(TARGET_RATE * TARGET_CHANNELS / 2);
-        AudioRing micRing = new AudioRing(TARGET_RATE * TARGET_CHANNELS / 2);
+        try { timeBeginPeriod(1); } catch { }
+
+        // Hold up to 160ms of stereo float per stream (bounded latency + 40ms jitter cushion)
+        int ringCap = (TARGET_RATE * TARGET_CHANNELS * 160) / 1000;
+        AudioRing sysRing = new AudioRing(ringCap);
+        AudioRing micRing = new AudioRing(ringCap);
 
         Thread sysThread = new Thread(() => CaptureWorker(true, sysRing)) { IsBackground = true };
         Thread micThread = new Thread(() => CaptureWorker(false, micRing)) { IsBackground = true };
@@ -672,6 +714,7 @@ class WasapiCapture
         finally
         {
             _running = false;
+            try { timeEndPeriod(1); } catch { }
         }
 
         return 0;

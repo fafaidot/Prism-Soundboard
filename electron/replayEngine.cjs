@@ -633,11 +633,11 @@ class ReplayEngine {
       // 3. Build FFmpeg input/output arguments
       const videoIn = activeWgc
         ? [
+            '-use_wallclock_as_timestamps', '1',
             '-thread_queue_size', '64',
             '-f', 'rawvideo',
             '-pix_fmt', 'bgra',
             '-video_size', `${wgcWidth}x${wgcHeight}`,
-            '-framerate', String(this.captureFps),
             '-i', 'pipe:0',
           ]
         : this.buildVideoInputArgs(this.captureBackend);
@@ -669,6 +669,7 @@ class ReplayEngine {
         ...audioIn,
         ...mapArgs,
         ...vfArgs,
+        ...(activeWgc ? ['-fps_mode', 'cfr', '-r', String(this.captureFps)] : []),
         ...encoderArgs,
         ...audioOut,
         '-f', 'mpegts',
@@ -700,18 +701,21 @@ class ReplayEngine {
         });
       }
 
-      const needsStdin = activeWgc || hasWasapi;
+      const stdinMode = activeWgc
+        ? this.wgcProc.stdout
+        : hasWasapi
+          ? 'pipe'
+          : 'ignore';
       this.ffmpegProc = spawn(this.ffmpegPath, ffmpegArgs, {
-        stdio: [needsStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        stdio: [stdinMode, 'pipe', 'pipe'],
         windowsHide: true,
       });
 
-      if (needsStdin) {
+      if (!activeWgc && hasWasapi && this.ffmpegProc.stdin) {
         this.ffmpegProc.stdin.on('error', () => {});
       }
 
       if (activeWgc) {
-        this.wgcProc.stdout.pipe(this.ffmpegProc.stdin);
         this.wgcProc.stdout.on('error', () => {});
       } else if (hasWasapi && this.wasapiProc) {
         this.wasapiProc.stdout.pipe(this.ffmpegProc.stdin);
