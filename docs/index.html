@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRISM — Windows Soundboard, Replay Clipping &amp; Phone Remote</title>
+  <meta name="description" content="Prism is a Windows soundboard with instant replay clipping, voice chat capture, and a phone remote in one app." />
+  <meta property="og:title" content="PRISM Soundboard" />
+  <meta property="og:description" content="Soundboard, instant replay clipping, and remote control in one app for Windows 10 &amp; 11." />
+  <meta property="og:image" content="./screenshots/hero-banner.png" />
+  <link rel="icon" type="image/png" href="./assets/prism-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --canvas: #080809;
+      --rail: #0c0d0f;
+      --surface: #101114;
+      --raised: #17191f;
+      --border: #222429;
+      --border-hi: #343740;
+      --ink: #f4f4f5;
+      --muted: #b0b4c0;
+      --dim: #9ea2b0;
+      --green: #22c55e;
+      --radius: 24px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; background: var(--canvas); color: var(--ink); font-family: 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    body { background: var(--canvas); overflow-x: hidden; line-height: 1.55; }
+
+    /* Subtle architectural dot grid & ambient top spotlight */
+    .bg-grid {
+      position: fixed; inset: 0; z-index: -2; pointer-events: none;
+      background-image: radial-gradient(rgba(255,255,255,0.055) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: radial-gradient(ellipse 80% 55% at 50% 10%, #000 15%, transparent 80%);
+    }
+    .bg-glow {
+      position: fixed; top: -220px; left: 50%; transform: translateX(-50%);
+      width: 1100px; height: 560px; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse at center, rgba(160, 174, 198, 0.11) 0%, rgba(16, 17, 20, 0) 70%);
+    }
+
+    /* Scroll progress bar */
+    .scroll-progress {
+      position: fixed; top: 0; left: 0; height: 2px; width: 0%; z-index: 100;
+      background: var(--ink); transition: width 0.06s linear;
+    }
+
+    /* Sticky frosted nav */
+    nav {
+      position: sticky; top: 14px; z-index: 50;
+      max-width: 1080px; margin: 14px auto 0; padding: 10px 16px 10px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      background: rgba(16, 17, 20, 0.78);
+      backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--border); border-radius: 999px;
+      transition: border-color 0.3s var(--ease), background 0.3s var(--ease);
+    }
+    nav.scrolled { background: rgba(12, 13, 16, 0.9); border-color: var(--border-hi); }
+    .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; color: var(--ink); }
+    .brand img.ico { width: 22px; height: 22px; object-fit: contain; }
+    .brand .wordmark { font-size: 14.5px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink); }
+    .brand .ver {
+      font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--muted);
+      padding: 5px 11px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border);
+    }
+    .nav-links { display: flex; align-items: center; gap: 6px; }
+    .nav-links a {
+      color: var(--muted); text-decoration: none; font-size: 13.5px; font-weight: 500;
+      padding: 7px 14px; border-radius: 999px; transition: color 0.2s, background 0.2s;
+    }
+    .nav-links a:hover { color: var(--ink); background: rgba(255,255,255,0.05); }
+    .nav-cta {
+      background: var(--ink); color: var(--canvas) !important; font-weight: 600 !important;
+      padding: 8px 16px !important;
+    }
+    .nav-cta:hover { background: #ffffff !important; opacity: 0.92; }
+
+    /* Layout container */
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    section { padding: 108px 0; position: relative; }
+
+    /* Hero */
+    .hero { padding: 84px 0 64px; text-align: center; }
+    .pill-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 9px 16px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-size: 13px; color: var(--muted); margin-bottom: 28px;
+    }
+    .pill-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+    .hero h1 {
+      font-size: clamp(2.5rem, 6vw, 4.4rem); font-weight: 600; letter-spacing: -0.04em;
+      line-height: 1.05; max-width: 840px; margin: 0 auto 22px;
+      color: var(--ink);
+    }
+    .hero p.lead {
+      font-size: clamp(1rem, 1.8vw, 1.2rem); color: var(--muted);
+      max-width: 620px; margin: 0 auto 36px; font-weight: 400;
+    }
+    .cta-row { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 13px 24px; border-radius: 999px; font-size: 14.5px; font-weight: 600;
+      text-decoration: none; cursor: pointer; border: 1px solid transparent;
+      transition: transform 0.25s var(--ease), background 0.25s, border-color 0.25s, box-shadow 0.25s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--ink); color: var(--canvas); }
+    .btn-primary:hover { background: #fff; transform: translateY(-2px); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45); }
+    .btn-ghost { background: var(--surface); color: var(--ink); border-color: var(--border); }
+    .btn-ghost:hover { background: var(--raised); border-color: var(--border-hi); transform: translateY(-2px); }
+
+    /* Scroll-reactive 3D Hero Frame */
+    .hero-stage {
+      margin-top: 56px; perspective: 1400px;
+    }
+    .hero-frame {
+      position: relative; border-radius: var(--radius); overflow: hidden;
+      border: 1px solid var(--border-hi); background: var(--surface);
+      box-shadow: 0 40px 100px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255,255,255,0.03) inset;
+      transform: rotateX(10deg) scale(0.96);
+      transform-origin: center top;
+      will-change: transform;
+      transition: border-color 0.3s;
+    }
+    .hero-frame img { display: block; width: 100%; height: auto; }
+
+    /* Metrics Strip */
+    .metrics {
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      margin-top: 28px; overflow: hidden;
+    }
+    .metric { padding: 24px 26px; position: relative; }
+    .metric:not(:first-child)::before {
+      content: ''; position: absolute; left: 0; top: 18px; bottom: 18px; width: 1px; background: var(--border);
+    }
+    .metric .val { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); }
+    .metric .lbl { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+    /* Section Headings */
+    .sec-head { max-width: 640px; margin-bottom: 44px; }
+    .sec-eyebrow {
+      font-family: 'JetBrains Mono', monospace; font-size: 12px; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-bottom: 12px; display: block;
+    }
+    .sec-head h2 {
+      font-size: clamp(1.85rem, 3.6vw, 2.75rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1.12;
+      margin-bottom: 14px;
+    }
+    .sec-head p { color: var(--muted); font-size: 16px; }
+
+    /* Obsidian Card with subtle mouse spotlight */
+    .card {
+      position: relative; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden;
+      transition: border-color 0.3s var(--ease), transform 0.35s var(--ease);
+    }
+    .card::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+      background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 50%), rgba(244,244,245,0.065), transparent 45%);
+      transition: opacity 0.35s;
+    }
+    .card:hover { border-color: var(--border-hi); }
+    .card:hover::before { opacity: 1; }
+
+    /* Interactive Soundboard / Prism Deck Preview */
+    .preset-shell { padding: 28px; }
+    .preset-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .preset-pills { display: flex; gap: 10px; }
+    .preset-btn {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 11px 22px; border-radius: 999px; background: var(--rail);
+      border: 1px solid var(--border); color: var(--muted); font-size: 14px; font-weight: 500;
+      cursor: pointer; transition: all 0.28s var(--ease);
+    }
+    .preset-btn .swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+    .preset-btn.active { background: var(--raised); border-color: var(--ink); color: var(--ink); }
+    .preset-btn.active .swatch { background: var(--green); }
+    .preset-specs {
+      display: flex; gap: 10px; flex-wrap: wrap;
+      font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--muted);
+    }
+    .preset-specs span {
+      padding: 8px 14px; border-radius: 999px; background: var(--rail); border: 1px solid var(--border);
+    }
+
+    /* Interactive Real-App Preview (Desktop Window + Prism Deck Phone) */
+    .sim-stage {
+      border-radius: 18px; border: 1px solid var(--border);
+      background: #060608;
+      overflow: hidden;
+      transition: all 0.45s var(--ease);
+    }
+    .sim-desktop-view { display: flex; flex-direction: column; width: 100%; }
+    .sim-phone-view {
+      display: none; padding: 28px 16px;
+      background: radial-gradient(ellipse 60% 55% at 50% 25%, rgba(255,255,255,0.045), transparent 70%), #060608;
+      align-items: center; justify-content: center;
+    }
+    .sim-stage.mode-phone .sim-desktop-view { display: none; }
+    .sim-stage.mode-phone .sim-phone-view { display: flex; }
+
+    /* Desktop Titlebar & Command Bar */
+    .d-titlebar {
+      height: 36px; background: #060608; border-bottom: 1px solid rgba(255,255,255,0.065);
+      display: flex; align-items: center; justify-content: space-between; padding: 6px 0 6px 14px;
+      user-select: none;
+    }
+    .d-tb-brand { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #ffffff; }
+    .d-tb-brand img { width: 15px; height: 15px; object-fit: contain; }
+    .d-tb-btns { display: flex; height: 100%; }
+    .d-tb-btn {
+      width: 42px; height: 100%; display: flex; align-items: center; justify-content: center;
+      color: var(--muted); font-size: 11px;
+    }
+    .d-cmdbar {
+      height: 54px; padding: 6px 14px; background: #060608;
+      border-bottom: 1px solid rgba(255,255,255,0.075);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .d-cmd-left { display: flex; align-items: center; gap: 10px; height: 100%; min-width: 0; flex: 1; }
+    .d-nav-tab {
+      position: relative; height: 100%; padding: 0 8px;
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12.5px; font-weight: 500; color: var(--muted);
+      background: transparent; border: none; cursor: pointer;
+    }
+    .d-nav-tab.active { color: #ffffff; font-weight: 600; }
+    .d-nav-circle {
+      width: 26px; height: 26px; border-radius: 999px;
+      background: #16161b; border: 1px solid rgba(255,255,255,0.09);
+      display: inline-flex; align-items: center; justify-content: center; color: var(--muted);
+    }
+    .d-nav-tab.active .d-nav-circle { background: #ffffff; border-color: #ffffff; color: #060608; }
+    .d-nav-tab.active::after {
+      content: ''; position: absolute; left: 4px; right: 4px; bottom: -1px;
+      height: 2px; background: #ffffff; border-radius: 2px;
+    }
+    .d-nav-dash { width: 12px; height: 1px; background: rgba(255,255,255,0.16); flex-shrink: 0; }
+    .d-nav-count { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--muted); }
+    .d-search {
+      height: 32px; width: 190px; padding: 0 12px; border-radius: 20px;
+      background: #0e0e12; border: 1px solid rgba(255,255,255,0.08);
+      color: #f4f4f5; font-size: 12px; outline: none; font-family: inherit;
+    }
+    .d-search:focus { border-color: rgba(255,255,255,0.25); background: #121218; }
+    .d-search::placeholder { color: var(--dim); }
+    .d-cmd-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .d-ic-btn {
+      width: 32px; height: 32px; border-radius: 20px;
+      background: #0e0e12; border: 1px solid rgba(255,255,255,0.08);
+      color: var(--muted); display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: all 0.18s var(--ease);
+    }
+    .d-ic-btn:hover { background: #16161b; color: #ffffff; border-color: rgba(255,255,255,0.16); }
+    .d-ic-btn.on { background: #1c1c23; color: #ffffff; border-color: rgba(255,255,255,0.22); }
+    .d-pill-btn {
+      padding: 7px 12px; border-radius: 20px;
+      background: #0e0e12; border: 1px solid rgba(255,255,255,0.08);
+      color: #e4e4e7; font-size: 11.5px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    }
+    .d-add-btn {
+      padding: 7px 14px; border-radius: 20px;
+      background: #ffffff; border: 1px solid #ffffff;
+      color: #060608; font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+    }
+
+    /* Desktop 2-Column Body */
+    .d-body { display: flex; min-height: 452px; }
+    .d-main {
+      flex: 1; min-width: 0; display: flex; flex-direction: column;
+      padding: 12px 14px 10px 14px; gap: 12px; background: #060608;
+    }
+    .d-filter-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .d-seg-group {
+      display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+      background: #0d0d10; border: 1px solid rgba(255,255,255,0.075); border-radius: 20px;
+    }
+    .d-seg-btn {
+      height: 26px; padding: 0 11px; border-radius: 20px; border: 1px solid transparent;
+      background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 500;
+      cursor: pointer; transition: all 0.18s var(--ease);
+    }
+    .d-seg-btn:hover { color: #ffffff; }
+    .d-seg-btn.active { background: #1c1c23; border-color: rgba(255,255,255,0.16); color: #ffffff; }
+    .d-sort-pill {
+      padding: 6px 12px; border-radius: 20px;
+      background: #0e0e12; border: 1px solid rgba(255,255,255,0.08);
+      font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px;
+    }
+
+    /* Real 4:3 Sound Cards */
+    .sim-pads {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; flex: 1; align-content: start;
+    }
+    .sim-pad {
+      background: #111114; border: 1px solid rgba(255,255,255,0.07); border-radius: 20px;
+      padding: 7px; text-align: left; color: var(--ink); cursor: pointer;
+      display: flex; flex-direction: column; gap: 7px;
+      transition: transform 0.2s var(--ease), border-color 0.2s, background 0.2s, box-shadow 0.2s;
+    }
+    .sim-pad:hover { background: #16161b; border-color: rgba(255,255,255,0.15); transform: translateY(-1px); }
+    .sim-pad:active { transform: scale(0.97); }
+    .sim-pad.selected { background: #1a1a20; border-color: #ffffff; }
+    .sim-pad.playing {
+      background: #1a1a22; border-color: #ffffff;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.28), 0 10px 24px rgba(0,0,0,0.45);
+    }
+    .sim-wf-box {
+      aspect-ratio: 4 / 3; width: 100%; border-radius: 14px; background: #09090c;
+      border: 1px solid rgba(255,255,255,0.06); padding: 8px;
+      display: flex; align-items: center; justify-content: center; gap: 3.5px; position: relative; overflow: hidden;
+    }
+    .sim-wf-box.art-1 { background: linear-gradient(135deg, #1b0a36, #27396e); }
+    .sim-wf-box.art-2 { background: linear-gradient(135deg, #161d46, #6b1515, #734608); }
+    .sim-wf-box .wf-bar {
+      width: 3px; border-radius: 2px; background: rgba(255,255,255,0.62);
+      transition: background 0.2s;
+    }
+    .sim-pad.playing .sim-wf-box .wf-bar {
+      background: #ffffff;
+      animation: wfDance 0.55s ease-in-out infinite alternate;
+    }
+    @keyframes wfDance {
+      from { transform: scaleY(0.55); }
+      to { transform: scaleY(1.22); }
+    }
+    .sim-art-lbl {
+      font-size: 13px; font-weight: 800; letter-spacing: 0.08em; color: #ffffff;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+    .sim-hk {
+      position: absolute; top: 6px; left: 6px; padding: 2px 7px; border-radius: 20px;
+      background: rgba(6,6,8,0.85); border: 1px solid rgba(255,255,255,0.14);
+      font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #f4f4f5; line-height: 1.2;
+    }
+    .sim-dur {
+      position: absolute; bottom: 6px; right: 6px; padding: 2px 7px; border-radius: 20px;
+      background: rgba(6,6,8,0.85); border: 1px solid rgba(255,255,255,0.12);
+      font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #f4f4f5; line-height: 1.2;
+    }
+    .sim-pad-name {
+      font-size: 12px; font-weight: 500; color: var(--ink);
+      padding: 0 4px 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* Floating Bottom Transport Bar */
+    .d-bottom {
+      min-height: 44px; background: #0e0e11; border: 1px solid rgba(255,255,255,0.085);
+      border-radius: 20px; padding: 8px 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .d-vol-pair { display: flex; align-items: center; gap: 7px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--muted); }
+    .d-track { width: 58px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.14); position: relative; }
+    .d-fill { height: 100%; border-radius: 99px; background: rgba(255,255,255,0.88); position: relative; }
+    .d-thumb { position: absolute; right: -5px; top: -3.5px; width: 11px; height: 11px; border-radius: 99px; background: #ffffff; border: 1px solid #060608; }
+    .d-scrub-wrap {
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+      padding-left: 10px; border-left: 1px solid rgba(255,255,255,0.075);
+    }
+    .d-now-name { font-size: 12px; font-weight: 500; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+    .d-play-btn {
+      width: 28px; height: 28px; border-radius: 20px; background: #ffffff; color: #060608;
+      border: none; display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; flex-shrink: 0; transition: transform 0.15s var(--ease);
+    }
+    .d-play-btn:active { transform: scale(0.9); }
+    .d-remote-chip {
+      height: 28px; padding: 0 10px; border-radius: 20px;
+      background: #15151a; border: 1px solid rgba(255,255,255,0.09);
+      color: #e4e4e7; font-size: 11px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 6px; cursor: pointer; flex-shrink: 0;
+    }
+    .d-live-dot { width: 6px; height: 6px; border-radius: 99px; background: var(--green); }
+
+    /* Right Inspector Sidebar */
+    .d-sidebar {
+      width: 260px; flex-shrink: 0; background: #09090b;
+      border-left: 1px solid rgba(255,255,255,0.065);
+      padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .d-util-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .d-util-btn {
+      height: 30px; border-radius: 20px; background: #111114; border: 1px solid rgba(255,255,255,0.075);
+      color: var(--muted); display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .d-util-btn:hover { background: #18181f; color: #ffffff; }
+    .d-util-btn.fav { background: rgba(245,158,11,0.15); border-color: rgba(245,158,11,0.4); color: #fbbf24; }
+    .d-sel-card {
+      padding: 8px 10px; border-radius: 20px; background: #101014; border: 1px solid rgba(255,255,255,0.075);
+      display: flex; align-items: center; gap: 9px; font-size: 12.5px; font-weight: 500; color: #ffffff;
+    }
+    .d-sel-ic {
+      width: 30px; height: 30px; border-radius: 10px; background: #060608; border: 1px solid rgba(255,255,255,0.07);
+      display: flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0;
+    }
+    .d-key-pill {
+      height: 30px; border-radius: 20px; background: #15151a; border: 1px solid rgba(255,255,255,0.14);
+      display: flex; align-items: center; justify-content: center;
+      font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: #ffffff;
+    }
+    .d-slider-row {
+      padding: 8px 10px; border-radius: 20px; background: #101014; border: 1px solid rgba(255,255,255,0.075);
+      display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted);
+    }
+    .d-slider-row input[type="range"] {
+      flex: 1; accent-color: #ffffff; height: 4px; cursor: pointer;
+    }
+    .d-sl-val { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #ffffff; width: 34px; text-align: right; }
+    .d-sec-lbl { font-size: 11px; font-weight: 500; color: var(--muted); margin-bottom: 4px; }
+    .d-pb-bar {
+      display: grid; grid-template-columns: repeat(5, 1fr); padding: 3px;
+      border-radius: 20px; background: #0d0d10; border: 1px solid rgba(255,255,255,0.07);
+    }
+    .d-pb-btn {
+      height: 25px; border-radius: 20px; border: 1px solid transparent; background: transparent;
+      color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; transition: all 0.18s;
+    }
+    .d-pb-btn.active { background: #1d1d24; border-color: rgba(255,255,255,0.18); color: #ffffff; }
+    .d-opt-btn {
+      width: 100%; padding: 7px 11px; border-radius: 20px; background: #101014;
+      border: 1px solid rgba(255,255,255,0.07); color: #e4e4e7; font-size: 11.5px;
+      display: flex; align-items: center; justify-content: space-between; cursor: pointer; transition: background 0.15s;
+    }
+    .d-opt-btn:hover { background: #16161b; }
+    .d-sw {
+      width: 32px; height: 17px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.3);
+      position: relative; transition: all 0.2s var(--ease); flex-shrink: 0;
+    }
+    .d-sw::after {
+      content: ''; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px;
+      border-radius: 99px; background: #a1a5b0; transition: transform 0.2s var(--ease), background 0.2s;
+    }
+    .d-opt-btn[aria-checked="true"] .d-sw { background: #ffffff; border-color: #ffffff; }
+    .d-opt-btn[aria-checked="true"] .d-sw::after { transform: translateX(15px); background: #060608; }
+
+    /* Prism Deck Phone Mockup View */
+    .p-chassis {
+      width: 318px; border-radius: 42px; background: #141418; padding: 10px;
+      border: 2px solid rgba(255,255,255,0.16);
+      box-shadow: 0 28px 80px rgba(0,0,0,0.85), inset 0 0 0 2px #050507;
+    }
+    .p-screen {
+      border-radius: 32px; background: #060608; padding: 12px 13px 14px;
+      display: flex; flex-direction: column; gap: 11px;
+    }
+    .p-notch { width: 84px; height: 20px; border-radius: 99px; background: #000000; margin: 0 auto; }
+    .p-hdr { display: flex; align-items: center; justify-content: space-between; }
+    .p-brand { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: #ffffff; }
+    .p-brand img { width: 16px; height: 16px; object-fit: contain; }
+    .p-live-badge {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 20px;
+      background: rgba(34,197,94,0.14); border: 1px solid rgba(34,197,94,0.3);
+      font-size: 11px; font-weight: 600; color: #4ade80;
+    }
+    .p-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .p-dock {
+      display: flex; align-items: center; gap: 8px; padding-top: 6px;
+      border-top: 1px solid rgba(255,255,255,0.075);
+    }
+    .p-stop-btn {
+      flex: 1; height: 34px; border-radius: 20px; background: #ffffff; color: #060608;
+      border: none; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .p-home-bar { width: 96px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.22); margin: 2px auto 0; }
+
+    /* Feature Bento Grid */
+    .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 20px; }
+    .span-7 { grid-column: span 7; }
+    .span-5 { grid-column: span 5; }
+    .span-6 { grid-column: span 6; }
+    .span-12 { grid-column: span 12; }
+    .feat-card { display: flex; flex-direction: column; justify-content: space-between; }
+    .feat-body { padding: 28px 28px 20px; }
+    .feat-body h3 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 8px; }
+    .feat-body p { color: var(--muted); font-size: 14.5px; line-height: 1.6; }
+    .feat-media { padding: 0 20px 20px; }
+    .feat-media img {
+      width: 100%; height: auto; display: block; border-radius: 16px;
+      border: 1px solid var(--border);
+    }
+
+    /* Interactive App Tour */
+    .tour-card { padding: 28px; }
+    .tour-tabs {
+      display: inline-flex; gap: 6px; padding: 8px; flex-wrap: wrap;
+      background: var(--rail); border: 1px solid var(--border); border-radius: 999px;
+      margin-bottom: 24px;
+    }
+    .tour-tab {
+      padding: 9px 18px; border-radius: 999px; border: none; background: transparent;
+      color: var(--muted); font-size: 13.5px; font-weight: 500; cursor: pointer;
+      transition: all 0.25s var(--ease);
+    }
+    .tour-tab.active { background: var(--ink); color: var(--canvas); font-weight: 600; }
+    .tour-frame {
+      position: relative; border-radius: 18px; overflow: hidden;
+      border: 1px solid var(--border); background: var(--canvas);
+    }
+    .tour-frame img {
+      width: 100%; height: auto; display: block;
+      transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
+    }
+    .tour-frame img.fading { opacity: 0; transform: translateY(8px); }
+
+    /* Final Download Banner */
+    .cta-box {
+      text-align: center; padding: 72px 32px;
+      background: radial-gradient(ellipse 75% 80% at 50% 0%, rgba(244,244,245,0.07), transparent 70%), var(--surface);
+      border: 1px solid var(--border); border-radius: 28px;
+    }
+    .cta-box img { width: 54px; height: 54px; object-fit: contain; margin-bottom: 20px; }
+    .cta-box h2 { font-size: clamp(1.9rem, 3.8vw, 2.8rem); font-weight: 600; letter-spacing: -0.03em; margin-bottom: 12px; }
+    .cta-box p { color: var(--muted); max-width: 500px; margin: 0 auto 30px; font-size: 15.5px; }
+    .meta-note { margin-top: 18px; font-size: 12.5px; color: var(--dim); font-family: 'JetBrains Mono', monospace; }
+
+    footer {
+      max-width: 1120px; margin: 0 auto; padding: 36px 24px 54px;
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+      border-top: 1px solid var(--border); color: var(--dim); font-size: 13.5px;
+    }
+    footer a { color: var(--muted); text-decoration: none; transition: color 0.2s; }
+    footer a:hover { color: var(--ink); }
+    .foot-links { display: flex; gap: 20px; }
+
+    /* Scroll Reveal Animations */
+    .reveal {
+      opacity: 0; transform: translateY(28px); filter: blur(4px);
+      transition: opacity 0.8s var(--ease), transform 0.8s var(--ease), filter 0.8s var(--ease);
+    }
+    .reveal.in { opacity: 1; transform: translateY(0); filter: blur(0); }
+    .delay-1 { transition-delay: 0.08s; }
+    .delay-2 { transition-delay: 0.16s; }
+    .delay-3 { transition-delay: 0.24s; }
+
+    @media (max-width: 860px) {
+      .metrics { grid-template-columns: repeat(2, 1fr); }
+      .metric:nth-child(3)::before { display: none; }
+      .metric:nth-child(n+3) { border-top: 1px solid var(--border); }
+      .span-7, .span-5, .span-6 { grid-column: span 12; }
+      .d-body { flex-direction: column; }
+      .d-sidebar { width: 100%; border-left: none; border-top: 1px solid rgba(255,255,255,0.07); }
+      .d-search, .d-pill-btn { display: none; }
+      .sim-pads { grid-template-columns: repeat(2, 1fr); }
+      .nav-links a:not(.nav-cta) { display: none; }
+      section { padding: 72px 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .reveal { opacity: 1; transform: none; filter: none; transition: none; }
+      .hero-frame { transform: none !important; }
+      * { scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="scroll-progress" id="progress"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-glow"></div>
+
+  <nav id="navbar">
+    <a class="brand" href="#">
+      <img class="ico" src="./assets/prism-icon.png" alt="PRISM icon" />
+      <span class="wordmark">PRISM</span>
+      <span class="ver">v1.7.1</span>
+    </a>
+    <div class="nav-links">
+      <a href="#preview">Deck</a>
+      <a href="#features">Features</a>
+      <a href="#tour">Tour</a>
+      <a href="https://github.com/fafaidot/Prism-Soundboard" target="_blank" rel="noopener">GitHub</a>
+      <a class="nav-cta" href="https://github.com/fafaidot/Prism-Soundboard/releases/latest">Download</a>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="pill-badge reveal in">
+        <span class="dot"></span>
+        <span>v1.7.1 &middot; Built for Windows 10 &amp; 11</span>
+      </div>
+      <h1 class="reveal in delay-1">Soundboard, replay clipping, and remote control in one app.</h1>
+      <p class="lead reveal in delay-2">
+        Trigger sounds inside any full-screen game with global hotkeys, clip the last few seconds of voice chat, save GPU-encoded video replays, and let friends trigger your board from a link.
+      </p>
+      <div class="cta-row reveal in delay-3">
+        <a class="btn btn-primary" href="https://github.com/fafaidot/Prism-Soundboard/releases/latest">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download v1.7.1
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/fafaidot/Prism-Soundboard" target="_blank" rel="noopener">
+          View on GitHub
+        </a>
+      </div>
+
+      <div class="hero-stage">
+        <div class="hero-frame" id="heroFrame">
+          <img src="./screenshots/sounds-main.png" alt="PRISM Soundboard main window" />
+        </div>
+      </div>
+
+      <div class="metrics reveal">
+        <div class="metric">
+          <div class="val">Win32</div>
+          <div class="lbl">Global non-blocking hotkeys</div>
+        </div>
+        <div class="metric">
+          <div class="val">NVENC</div>
+          <div class="lbl">15s–2m hardware video replay</div>
+        </div>
+        <div class="metric">
+          <div class="val">5s–60s</div>
+          <div class="lbl">Instant voice chat clipping</div>
+        </div>
+        <div class="metric">
+          <div class="val">Deck</div>
+          <div class="lbl">Phone &amp; friend web remote</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE DECK PREVIEW -->
+    <section id="preview">
+      <div class="sec-head reveal">
+        <span class="sec-eyebrow">Interactive Preview</span>
+        <h2>Control from your PC or any phone.</h2>
+        <p>Switch between Desktop and Prism Deck modes below, and tap any pad to preview the live waveform feedback.</p>
+      </div>
+
+      <div class="card preset-shell reveal">
+        <div class="preset-bar">
+          <div class="preset-pills">
+            <button class="preset-btn active" data-mode="desktop" type="button">
+              <span class="swatch"></span>
+              Desktop Board
+            </button>
+            <button class="preset-btn" data-mode="phone" type="button">
+              <span class="swatch"></span>
+              Prism Deck (Phone)
+            </button>
+          </div>
+          <div class="preset-specs" id="modeSpecs">
+            <span>Hotkeys: F1–F24</span>
+            <span>Overlay: F8</span>
+            <span>Panic: Esc</span>
+          </div>
+        </div>
+
+        <div class="sim-stage" id="simStage">
+          <!-- REAL DESKTOP WINDOW REPLICA -->
+          <div class="sim-desktop-view">
+            <div class="d-titlebar">
+              <div class="d-tb-brand">
+                <img src="./assets/prism-icon.png" alt="PRISM" />
+                <span>PRISM</span>
+              </div>
+              <div class="d-tb-btns" aria-hidden="true">
+                <div class="d-tb-btn">&#8212;</div>
+                <div class="d-tb-btn">&#9633;</div>
+                <div class="d-tb-btn">&#10005;</div>
+              </div>
+            </div>
+
+            <div class="d-cmdbar">
+              <div class="d-cmd-left">
+                <button type="button" class="d-nav-tab active">
+                  <span class="d-nav-circle">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 13a2 2 0 0 0 2-2V7a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0V4a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0v-4a2 2 0 0 1 2-2"/></svg>
+                  </span>
+                  <span>Sounds</span>
+                  <span class="d-nav-count">8</span>
+                </button>
+                <span class="d-nav-dash" aria-hidden="true"></span>
+                <button type="button" class="d-nav-tab" onclick="document.getElementById('tour').scrollIntoView({behavior:'smooth'})">
+                  <span class="d-nav-circle">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m22 8-6 4 6 4V8Z"/></svg>
+                  </span>
+                  <span>Video</span>
+                  <span class="d-nav-count">6</span>
+                </button>
+                <input class="d-search" id="simSearch" type="text" placeholder="Search sounds" aria-label="Search preview sounds" />
+              </div>
+
+              <div class="d-cmd-right">
+                <button type="button" class="d-ic-btn" id="simStopBtn" aria-label="Stop all">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                </button>
+                <button type="button" class="d-ic-btn" id="simMonitorBtn" aria-label="Mic monitor">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>
+                </button>
+                <div class="d-pill-btn"><span>Clip 5s</span></div>
+                <div class="d-add-btn"><span>+</span><span>Add sound</span></div>
+              </div>
+            </div>
+
+            <div class="d-body">
+              <div class="d-main">
+                <div class="d-filter-row">
+                  <div class="d-seg-group" id="simFilters">
+                    <button type="button" class="d-seg-btn active" data-filter="all">All</button>
+                    <button type="button" class="d-seg-btn" data-filter="favorites">Favorites</button>
+                    <button type="button" class="d-seg-btn" data-filter="clips">Clips</button>
+                    <button type="button" class="d-seg-btn" data-filter="youtube">YouTube</button>
+                  </div>
+                  <div class="d-sort-pill"><span>Sort: Recently added</span></div>
+                </div>
+
+                <div class="sim-pads" id="simPads">
+                  <button class="sim-pad selected" type="button" data-id="1" data-name="Clutch Moment" data-key="F1" data-cat="clips" data-fav="true">
+                    <div class="sim-wf-box">
+                      <span class="sim-hk">F1</span>
+                      <span class="wf-bar" style="height:18px;animation-delay:0ms"></span><span class="wf-bar" style="height:34px;animation-delay:70ms"></span><span class="wf-bar" style="height:48px;animation-delay:140ms"></span><span class="wf-bar" style="height:26px;animation-delay:210ms"></span><span class="wf-bar" style="height:52px;animation-delay:110ms"></span><span class="wf-bar" style="height:40px;animation-delay:180ms"></span><span class="wf-bar" style="height:22px;animation-delay:50ms"></span><span class="wf-bar" style="height:44px;animation-delay:120ms"></span><span class="wf-bar" style="height:30px;animation-delay:190ms"></span>
+                      <span class="sim-dur">0:05</span>
+                    </div>
+                    <div class="sim-pad-name">Clutch Moment</div>
+                  </button>
+
+                  <button class="sim-pad" type="button" data-id="2" data-name="Airhorn" data-key="F2" data-cat="clips" data-fav="true">
+                    <div class="sim-wf-box">
+                      <span class="sim-hk">F2</span>
+                      <span class="wf-bar" style="height:24px;animation-delay:60ms"></span><span class="wf-bar" style="height:46px;animation-delay:130ms"></span><span class="wf-bar" style="height:50px;animation-delay:200ms"></span><span class="wf-bar" style="height:42px;animation-delay:40ms"></span><span class="wf-bar" style="height:34px;animation-delay:160ms"></span><span class="wf-bar" style="height:28px;animation-delay:90ms"></span><span class="wf-bar" style="height:20px;animation-delay:220ms"></span><span class="wf-bar" style="height:14px;animation-delay:70ms"></span><span class="wf-bar" style="height:10px;animation-delay:140ms"></span>
+                      <span class="sim-dur">0:03</span>
+                    </div>
+                    <div class="sim-pad-name">Airhorn</div>
+                  </button>
+
+                  <button class="sim-pad" type="button" data-id="3" data-name="Synthwave Intro" data-key="F3" data-cat="youtube" data-fav="true">
+                    <div class="sim-wf-box art-1">
+                      <span class="sim-hk">F3</span>
+                      <span class="sim-art-lbl">SYNTH</span>
+                      <span class="sim-dur">0:12</span>
+                    </div>
+                    <div class="sim-pad-name">Synthwave Intro</div>
+                  </button>
+
+                  <button class="sim-pad" type="button" data-id="4" data-name="Drum Roll" data-key="Ctrl+1" data-cat="clips" data-fav="false">
+                    <div class="sim-wf-box">
+                      <span class="sim-hk">Ctrl+1</span>
+                      <span class="wf-bar" style="height:10px;animation-delay:40ms"></span><span class="wf-bar" style="height:16px;animation-delay:110ms"></span><span class="wf-bar" style="height:24px;animation-delay:180ms"></span><span class="wf-bar" style="height:32px;animation-delay:70ms"></span><span class="wf-bar" style="height:40px;animation-delay:140ms"></span><span class="wf-bar" style="height:48px;animation-delay:210ms"></span><span class="wf-bar" style="height:42px;animation-delay:50ms"></span><span class="wf-bar" style="height:28px;animation-delay:120ms"></span><span class="wf-bar" style="height:16px;animation-delay:190ms"></span>
+                      <span class="sim-dur">0:04</span>
+                    </div>
+                    <div class="sim-pad-name">Drum Roll</div>
+                  </button>
+
+                  <button class="sim-pad" type="button" data-id="5" data-name="Boss Theme" data-key="Ctrl+2" data-cat="youtube" data-fav="false">
+                    <div class="sim-wf-box art-2">
+                      <span class="sim-hk">Ctrl+2</span>
+                      <span class="sim-art-lbl">BOSS</span>
+                      <span class="sim-dur">0:18</span>
+                    </div>
+                    <div class="sim-pad-name">Boss Theme</div>
+                  </button>
+
+                  <button class="sim-pad" type="button" data-id="6" data-name="Vine Boom" data-key="F4" data-cat="clips" data-fav="true">
+                    <div class="sim-wf-box">
+                      <span class="sim-hk">F4</span>
+                      <span class="wf-bar" style="height:14px;animation-delay:20ms"></span><span class="wf-bar" style="height:52px;animation-delay:90ms"></span><span class="wf-bar" style="height:46px;animation-delay:160ms"></span><span class="wf-bar" style="height:28px;animation-delay:230ms"></span><span class="wf-bar" style="height:18px;animation-delay:70ms"></span><span class="wf-bar" style="height:12px;animation-delay:140ms"></span><span class="wf-bar" style="height:10px;animation-delay:210ms"></span><span class="wf-bar" style="height:8px;animation-delay:50ms"></span><span class="wf-bar" style="height:8px;animation-delay:120ms"></span>
+                      <span class="sim-dur">0:03</span>
+                    </div>
+                    <div class="sim-pad-name">Vine Boom</div>
+                  </button>
+
+                  <button class="sim-pad" type="button" data-id="7" data-name="Victory Fanfare" data-key="F5" data-cat="clips" data-fav="false">
+                    <div class="sim-wf-box">
+                      <span class="sim-hk">F5</span>
+                      <span class="wf-bar" style="height:20px;animation-delay:80ms"></span><span class="wf-bar" style="height:36px;animation-delay:150ms"></span><span class="wf-bar" style="height:42px;animation-delay:40ms"></span><span class="wf-bar" style="height:50px;animation-delay:110ms"></span><span class="wf-bar" style="height:46px;animation-delay:180ms"></span><span class="wf-bar" style="height:36px;animation-delay:60ms"></span><span class="wf-bar" style="height:44px;animation-delay:130ms"></span><span class="wf-bar" style="height:26px;animation-delay:200ms"></span><span class="wf-bar" style="height:16px;animation-delay:90ms"></span>
+                      <span class="sim-dur">0:06</span>
+                    </div>
+                    <div class="sim-pad-name">Victory Fanfare</div>
+                  </button>
+
+                  <button class="sim-pad" type="button" data-id="8" data-name="GG WP" data-key="F6" data-cat="clips" data-fav="false">
+                    <div class="sim-wf-box">
+                      <span class="sim-hk">F6</span>
+                      <span class="wf-bar" style="height:16px;animation-delay:50ms"></span><span class="wf-bar" style="height:30px;animation-delay:120ms"></span><span class="wf-bar" style="height:44px;animation-delay:190ms"></span><span class="wf-bar" style="height:38px;animation-delay:80ms"></span><span class="wf-bar" style="height:26px;animation-delay:150ms"></span><span class="wf-bar" style="height:46px;animation-delay:220ms"></span><span class="wf-bar" style="height:34px;animation-delay:40ms"></span><span class="wf-bar" style="height:22px;animation-delay:110ms"></span><span class="wf-bar" style="height:12px;animation-delay:180ms"></span>
+                      <span class="sim-dur">0:02</span>
+                    </div>
+                    <div class="sim-pad-name">GG WP</div>
+                  </button>
+                </div>
+
+                <!-- Floating Bottom Transport Bar -->
+                <div class="d-bottom">
+                  <div class="d-vol-pair">
+                    <span>Vol</span>
+                    <div class="d-track"><div class="d-fill" style="width:65%"><div class="d-thumb"></div></div></div>
+                    <span>100%</span>
+                  </div>
+                  <div class="d-scrub-wrap">
+                    <span class="d-now-name" id="simNowName">Clutch Moment</span>
+                    <div class="d-track" style="flex:1"><div class="d-fill" id="simScrubFill" style="width:0%;transition:width 0.3s"></div></div>
+                    <button type="button" class="d-play-btn" id="simPlayBtn" aria-label="Play or stop">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+                    </button>
+                  </div>
+                  <button type="button" class="d-remote-chip" id="simRemoteChip">
+                    <span class="d-live-dot"></span>
+                    <span>Remote</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Real Right Inspector Sidebar -->
+              <aside class="d-sidebar">
+                <div class="d-util-row">
+                  <button type="button" class="d-util-btn" aria-label="Trim">&#9986;</button>
+                  <button type="button" class="d-util-btn" aria-label="Duplicate">&#10064;</button>
+                  <button type="button" class="d-util-btn fav" id="simFavBtn" aria-label="Favorite">&#9733;</button>
+                  <button type="button" class="d-util-btn" aria-label="Delete">&#10005;</button>
+                </div>
+                <div class="d-sel-card">
+                  <div class="d-sel-ic">&#9834;</div>
+                  <span id="simInspectorTitle">Clutch Moment</span>
+                </div>
+                <div class="d-key-pill" id="simInspectorKey">Key: F1</div>
+                <div class="d-slider-row">
+                  <span>Vol</span>
+                  <input type="range" min="0" max="200" value="100" id="simVolRange" aria-label="Sound volume" />
+                  <span class="d-sl-val" id="simVolVal">100%</span>
+                </div>
+                <div class="d-slider-row">
+                  <span>Spd</span>
+                  <input type="range" min="50" max="200" value="100" id="simSpdRange" aria-label="Sound speed" />
+                  <span class="d-sl-val" id="simSpdVal">1.00x</span>
+                </div>
+                <div>
+                  <div class="d-sec-lbl">Playback</div>
+                  <div class="d-pb-bar" id="simPlaybackBar">
+                    <button type="button" class="d-pb-btn">Ovlp</button>
+                    <button type="button" class="d-pb-btn">Pause</button>
+                    <button type="button" class="d-pb-btn active">Stop</button>
+                    <button type="button" class="d-pb-btn">Rst</button>
+                    <button type="button" class="d-pb-btn">Loop</button>
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:5px">
+                  <div class="d-sec-lbl">Options</div>
+                  <button type="button" class="d-opt-btn" role="switch" aria-checked="true"><span>Stop other sounds</span><span class="d-sw"></span></button>
+                  <button type="button" class="d-opt-btn" role="switch" aria-checked="false"><span>Mute other sounds</span><span class="d-sw"></span></button>
+                  <button type="button" class="d-opt-btn" role="switch" aria-checked="true"><span>Mute mic</span><span class="d-sw"></span></button>
+                  <button type="button" class="d-opt-btn" role="switch" aria-checked="false"><span>Loop</span><span class="d-sw"></span></button>
+                </div>
+              </aside>
+            </div>
+          </div>
+
+          <!-- REAL PRISM DECK PHONE MOCKUP -->
+          <div class="sim-phone-view">
+            <div class="p-chassis">
+              <div class="p-screen">
+                <div class="p-notch"></div>
+                <div class="p-hdr">
+                  <div class="p-brand">
+                    <img src="./assets/prism-icon.png" alt="PRISM" />
+                    <span>Prism Deck</span>
+                  </div>
+                  <span class="p-live-badge"><span class="d-live-dot"></span>Live</span>
+                </div>
+                <div class="p-grid" id="phonePads">
+                  <button class="sim-pad" type="button" data-name="Clutch Moment">
+                    <div class="sim-wf-box">
+                      <span class="wf-bar" style="height:18px;animation-delay:0ms"></span><span class="wf-bar" style="height:36px;animation-delay:80ms"></span><span class="wf-bar" style="height:46px;animation-delay:160ms"></span><span class="wf-bar" style="height:26px;animation-delay:240ms"></span><span class="wf-bar" style="height:44px;animation-delay:100ms"></span><span class="wf-bar" style="height:22px;animation-delay:180ms"></span>
+                      <span class="sim-dur">0:05</span>
+                    </div>
+                    <div class="sim-pad-name">Clutch Moment</div>
+                  </button>
+                  <button class="sim-pad" type="button" data-name="Airhorn">
+                    <div class="sim-wf-box">
+                      <span class="wf-bar" style="height:24px;animation-delay:40ms"></span><span class="wf-bar" style="height:44px;animation-delay:120ms"></span><span class="wf-bar" style="height:48px;animation-delay:200ms"></span><span class="wf-bar" style="height:34px;animation-delay:80ms"></span><span class="wf-bar" style="height:22px;animation-delay:160ms"></span><span class="wf-bar" style="height:14px;animation-delay:240ms"></span>
+                      <span class="sim-dur">0:03</span>
+                    </div>
+                    <div class="sim-pad-name">Airhorn</div>
+                  </button>
+                  <button class="sim-pad" type="button" data-name="Synthwave Intro">
+                    <div class="sim-wf-box art-1">
+                      <span class="sim-art-lbl">SYNTH</span>
+                      <span class="sim-dur">0:12</span>
+                    </div>
+                    <div class="sim-pad-name">Synthwave Intro</div>
+                  </button>
+                  <button class="sim-pad" type="button" data-name="Vine Boom">
+                    <div class="sim-wf-box">
+                      <span class="wf-bar" style="height:14px;animation-delay:20ms"></span><span class="wf-bar" style="height:50px;animation-delay:100ms"></span><span class="wf-bar" style="height:38px;animation-delay:180ms"></span><span class="wf-bar" style="height:20px;animation-delay:60ms"></span><span class="wf-bar" style="height:12px;animation-delay:140ms"></span><span class="wf-bar" style="height:10px;animation-delay:220ms"></span>
+                      <span class="sim-dur">0:03</span>
+                    </div>
+                    <div class="sim-pad-name">Vine Boom</div>
+                  </button>
+                </div>
+                <div class="p-dock">
+                  <button type="button" class="p-stop-btn" id="phoneStopBtn">&#9632; Stop All Audio</button>
+                </div>
+                <div class="p-home-bar"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURE BENTO -->
+    <section id="features">
+      <div class="sec-head reveal">
+        <span class="sec-eyebrow">Features</span>
+        <h2>Everything you need in one board.</h2>
+        <p>Built for Discord calls, streaming, and full-screen games — with virtual microphone routing, YouTube import, and instant clipping built in.</p>
+      </div>
+
+      <div class="bento">
+        <div class="card feat-card span-6 reveal">
+          <div class="feat-body">
+            <h3>Voice Chat Clipping</h3>
+            <p>Capture the last 5 to 60 seconds of Discord or game audio with F9, then play clips back with automatic Mute mic and Stop other sounds.</p>
+          </div>
+          <div class="feat-media">
+            <img src="./screenshots/voice-chat-clipping.png" alt="PRISM voice chat clipping" loading="lazy" />
+          </div>
+        </div>
+
+        <div class="card feat-card span-6 reveal delay-1">
+          <div class="feat-body">
+            <h3>Prism Deck Phone Remote</h3>
+            <p>Trigger sounds from your phone over local Wi-Fi, or turn on a PIN-protected public link so friends can join with custom permissions and cooldowns.</p>
+          </div>
+          <div class="feat-media">
+            <img src="./screenshots/prism-deck-remote.png" alt="Prism Deck phone remote" loading="lazy" />
+          </div>
+        </div>
+
+        <div class="card feat-card span-12 reveal">
+          <div class="feat-body">
+            <h3>Always-On Video Replay Buffer</h3>
+            <p>Keep a 15-second to 2-minute hardware-encoded replay buffer running with NVENC, AMF, or QSV. Save highlights with F10, trim them in-app, or extract their audio straight onto your soundboard.</p>
+          </div>
+          <div class="feat-media">
+            <img src="./screenshots/video-replay.png" alt="PRISM video replay buffer" loading="lazy" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE APP TOUR -->
+    <section id="tour">
+      <div class="sec-head reveal">
+        <span class="sec-eyebrow">Inside PRISM</span>
+        <h2>Obsidian interface. Instant response.</h2>
+        <p>Explore the main soundboard, video replay deck, Prism Deck share dialog, and full feature overview.</p>
+      </div>
+
+      <div class="card tour-card reveal">
+        <div class="tour-tabs" role="tablist">
+          <button class="tour-tab active" data-img="./screenshots/sounds-main.png" type="button">Soundboard</button>
+          <button class="tour-tab" data-img="./screenshots/video-replay.png" type="button">Video Replay</button>
+          <button class="tour-tab" data-img="./screenshots/prism-deck-share.png" type="button">Share Remote</button>
+          <button class="tour-tab" data-img="./screenshots/voice-chat-clipping.png" type="button">Voice Clipping</button>
+          <button class="tour-tab" data-img="./screenshots/feature-grid.png" type="button">All Features</button>
+        </div>
+        <div class="tour-frame">
+          <img id="tourImg" src="./screenshots/sounds-main.png" alt="PRISM Soundboard tour" loading="lazy" />
+        </div>
+      </div>
+    </section>
+
+    <!-- DOWNLOAD CTA -->
+    <section style="padding-top: 40px;">
+      <div class="cta-box reveal">
+        <img src="./assets/prism-icon.png" alt="PRISM logo" />
+        <h2>Ready to upgrade your soundboard?</h2>
+        <p>Install in seconds with built-in VB-CABLE setup for Discord and games. Free, portable option included.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/fafaidot/Prism-Soundboard/releases/latest">
+            Download Prism Soundboard
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/fafaidot/Prism-Soundboard/releases" target="_blank" rel="noopener">
+            Release Notes
+          </a>
+        </div>
+        <div class="meta-note">Windows 10 / 11 (x64) &middot; v1.7.1 &middot; Installer &amp; Portable</div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>PRISM Soundboard &copy; 2026 Fafa</span>
+    <div class="foot-links">
+      <a href="https://github.com/fafaidot/Prism-Soundboard" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/fafaidot/Prism-Soundboard/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/fafaidot/Prism-Soundboard/issues" target="_blank" rel="noopener">Issues</a>
+      <a href="https://github.com/fafaidot" target="_blank" rel="noopener">@fafaidot</a>
+    </div>
+  </footer>
+
+  <script>
+    // 1. Scroll progress bar, sticky nav state, and 3D hero perspective leveling
+    const progressEl = document.getElementById('progress');
+    const navbar = document.getElementById('navbar');
+    const heroFrame = document.getElementById('heroFrame');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function onScroll() {
+      const y = window.scrollY;
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      progressEl.style.width = ((y / maxScroll) * 100).toFixed(2) + '%';
+      navbar.classList.toggle('scrolled', y > 24);
+
+      if (!reducedMotion && heroFrame) {
+        const t = Math.min(1, Math.max(0, y / 380));
+        const rotX = (1 - t) * 10;
+        const scale = 0.96 + t * 0.04;
+        heroFrame.style.transform = `rotateX(${rotX.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+
+    // 2. Scroll reveal observer
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('in');
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    document.querySelectorAll('.reveal:not(.in)').forEach((el) => io.observe(el));
+
+    // 3. Subtle mouse spotlight on obsidian cards
+    document.querySelectorAll('.card').forEach((card) => {
+      card.addEventListener('mousemove', (e) => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+        card.style.setProperty('--my', (e.clientY - r.top) + 'px');
+      });
+    });
+
+    // 4. Interactive Real-App Desktop / Prism Deck Preview
+    const simStage = document.getElementById('simStage');
+    const modeSpecs = document.getElementById('modeSpecs');
+    const simNowName = document.getElementById('simNowName');
+    const simInspectorTitle = document.getElementById('simInspectorTitle');
+    const simInspectorKey = document.getElementById('simInspectorKey');
+    const simScrubFill = document.getElementById('simScrubFill');
+    const simFavBtn = document.getElementById('simFavBtn');
+    const simVolRange = document.getElementById('simVolRange');
+    const simVolVal = document.getElementById('simVolVal');
+    const simSpdRange = document.getElementById('simSpdRange');
+    const simSpdVal = document.getElementById('simSpdVal');
+    const simSearch = document.getElementById('simSearch');
+    let currentFilter = 'all';
+
+    function setPreviewMode(mode) {
+      document.querySelectorAll('.preset-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mode === mode);
+      });
+      const isPhone = mode === 'phone';
+      simStage.classList.toggle('mode-phone', isPhone);
+      modeSpecs.innerHTML = isPhone
+        ? '<span>Wi-Fi &amp; Public Link</span><span>Owner &amp; Friend PIN</span><span>Live Sync</span>'
+        : '<span>Hotkeys: F1–F24</span><span>Overlay: F8</span><span>Panic: Esc</span>';
+    }
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setPreviewMode(btn.dataset.mode));
+    });
+    document.getElementById('simRemoteChip')?.addEventListener('click', () => setPreviewMode('phone'));
+
+    function applySimFilters() {
+      const q = (simSearch?.value || '').trim().toLowerCase();
+      document.querySelectorAll('#simPads .sim-pad').forEach((pad) => {
+        const name = (pad.dataset.name || '').toLowerCase();
+        const cat = pad.dataset.cat || '';
+        const isFav = pad.dataset.fav === 'true';
+        const matchFilter =
+          currentFilter === 'all' ||
+          (currentFilter === 'favorites' && isFav) ||
+          cat === currentFilter;
+        const matchSearch = !q || name.includes(q);
+        pad.style.display = matchFilter && matchSearch ? '' : 'none';
+      });
+    }
+
+    simSearch?.addEventListener('input', applySimFilters);
+    document.querySelectorAll('#simFilters .d-seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#simFilters .d-seg-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentFilter = btn.dataset.filter || 'all';
+        applySimFilters();
+      });
+    });
+
+    function stopAllPreview() {
+      document.querySelectorAll('.sim-pad').forEach((p) => p.classList.remove('playing'));
+      if (simScrubFill) simScrubFill.style.width = '0%';
+    }
+
+    document.querySelectorAll('#simPads .sim-pad').forEach((pad) => {
+      pad.addEventListener('click', () => {
+        const wasPlaying = pad.classList.contains('playing');
+        document.querySelectorAll('#simPads .sim-pad').forEach((p) => {
+          p.classList.remove('playing', 'selected');
+        });
+        pad.classList.add('selected');
+        if (simNowName) simNowName.textContent = pad.dataset.name;
+        if (simInspectorTitle) simInspectorTitle.textContent = pad.dataset.name;
+        if (simInspectorKey) simInspectorKey.textContent = 'Key: ' + (pad.dataset.key || 'None');
+        if (simFavBtn) simFavBtn.classList.toggle('fav', pad.dataset.fav === 'true');
+        if (!wasPlaying) {
+          pad.classList.add('playing');
+          if (simScrubFill) simScrubFill.style.width = '58%';
+        } else if (simScrubFill) {
+          simScrubFill.style.width = '0%';
+        }
+      });
+    });
+
+    document.querySelectorAll('#phonePads .sim-pad').forEach((pad) => {
+      pad.addEventListener('click', () => {
+        const wasPlaying = pad.classList.contains('playing');
+        document.querySelectorAll('#phonePads .sim-pad').forEach((p) => p.classList.remove('playing'));
+        if (!wasPlaying) pad.classList.add('playing');
+      });
+    });
+
+    document.getElementById('simStopBtn')?.addEventListener('click', stopAllPreview);
+    document.getElementById('phoneStopBtn')?.addEventListener('click', stopAllPreview);
+    document.getElementById('simPlayBtn')?.addEventListener('click', () => {
+      const sel = document.querySelector('#simPads .sim-pad.selected') || document.querySelector('#simPads .sim-pad');
+      if (sel) sel.click();
+    });
+    document.getElementById('simMonitorBtn')?.addEventListener('click', (e) => {
+      e.currentTarget.classList.toggle('on');
+    });
+    simFavBtn?.addEventListener('click', () => {
+      const sel = document.querySelector('#simPads .sim-pad.selected');
+      if (!sel) return;
+      const next = sel.dataset.fav !== 'true';
+      sel.dataset.fav = String(next);
+      simFavBtn.classList.toggle('fav', next);
+      applySimFilters();
+    });
+    simVolRange?.addEventListener('input', () => {
+      if (simVolVal) simVolVal.textContent = simVolRange.value + '%';
+    });
+    simSpdRange?.addEventListener('input', () => {
+      if (simSpdVal) simSpdVal.textContent = (Number(simSpdRange.value) / 100).toFixed(2) + 'x';
+    });
+    document.querySelectorAll('#simPlaybackBar .d-pb-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#simPlaybackBar .d-pb-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+    document.querySelectorAll('.d-opt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        btn.setAttribute('aria-checked', btn.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+      });
+    });
+
+    // 5. Interactive App Tour
+    const tourImg = document.getElementById('tourImg');
+    document.querySelectorAll('.tour-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        if (tab.classList.contains('active')) return;
+        document.querySelectorAll('.tour-tab').forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
+        tourImg.classList.add('fading');
+        setTimeout(() => {
+          tourImg.src = tab.dataset.img;
+          tourImg.onload = () => tourImg.classList.remove('fading');
+          setTimeout(() => tourImg.classList.remove('fading'), 120);
+        }, 160);
+      });
+    });
+  </script>
+</body>
+</html>
