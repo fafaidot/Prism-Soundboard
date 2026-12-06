@@ -173,7 +173,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               onClick={() => onSkipSound && onSkipSound(-5)}
               disabled={!activeSound || !isActiveSoundPlaying}
               aria-label="Rewind 5s"
-              className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors disabled:opacity-30"
+              className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] hover:-translate-x-0.5 active:scale-90 transition-all duration-150 disabled:opacity-30 disabled:hover:translate-x-0"
             >
               <ChevronLeft size={16} />
             </button>
@@ -183,7 +183,9 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               onClick={handlePrimaryPlayPause}
               disabled={!activeSound}
               aria-label={showPauseIcon ? 'Pause' : 'Play'}
-              className="w-7 h-7 rounded-[20px] bg-accent text-accent-contrast flex items-center justify-center transition-opacity disabled:opacity-30 hover:opacity-90 active:opacity-80"
+              className={`w-7 h-7 rounded-[20px] bg-accent text-accent-contrast flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-30 hover:scale-105 active:scale-90 ${
+                showPauseIcon ? 'prism-play-active' : ''
+              }`}
             >
               {showPauseIcon ? (
                 <Pause size={12} className="fill-current" />
@@ -197,7 +199,7 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               onClick={() => onSkipSound && onSkipSound(5)}
               disabled={!activeSound || !isActiveSoundPlaying}
               aria-label="Forward 5s"
-              className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors disabled:opacity-30"
+              className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] hover:translate-x-0.5 active:scale-90 transition-all duration-150 disabled:opacity-30 disabled:hover:translate-x-0"
             >
               <ChevronRight size={16} />
             </button>
@@ -209,19 +211,19 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           <button
             type="button"
             onClick={onOpenPhoneRemote}
-            className="flex items-center gap-2 pl-3 border-l border-white/[0.07] shrink-0 group"
+            className="flex items-center gap-2 pl-3 border-l border-white/[0.07] shrink-0 group active:scale-95 transition-transform duration-150"
           >
-            <span className="h-7 px-2.5 rounded-[20px] bg-[#15151a] group-hover:bg-[#1c1c22] border border-white/[0.085] group-hover:border-white/[0.15] flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 group-hover:text-white transition-colors">
+            <span className="h-7 px-2.5 rounded-[20px] bg-[#15151a] group-hover:bg-[#1c1c22] border border-white/[0.085] group-hover:border-white/[0.15] flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 group-hover:text-white transition-all duration-200">
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
                   phoneConnectedCount > 0
-                    ? 'bg-emerald-400'
+                    ? 'bg-emerald-400 prism-live-dot'
                     : phoneServerRunning
                     ? 'bg-zinc-400'
                     : 'bg-zinc-600'
                 }`}
               />
-              <Smartphone size={12} className="text-zinc-400" />
+              <Smartphone size={12} className="text-zinc-400 transition-transform duration-200 group-hover:-rotate-6" />
               <span>
                 {phoneConnectedCount > 0
                   ? phoneConnectedCount === 1

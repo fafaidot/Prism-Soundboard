@@ -107,24 +107,11 @@ async function run() {
       tag_name: version,
       target_commitish: 'main',
       name: `PRISM ${version}`,
-      body: `### PRISM ${version} Release Notes
-
-#### 🎮 Mainstream In-Game HUD Overhaul
-- **Unified Main Window:** Transformed the HUD into a single, cohesive, modern desktop overlay dashboard matching Prism's core design system.
-- **Streamlined Top Bar:** Features a unified edge-to-edge header with instant search (\`Search sounds, clips, tags...\`), quick filter tabs (\`All\`, \`Favorites\`, \`Clips\`, \`YouTube\`), Stop All panic key, headphone monitor toggle, and quick YouTube ripper launcher.
-- **Integrated 2-Column Dashboard:** Sound library grid with **SORT BY** options on the left, and an integrated properties panel with volume/speed sliders, playback modes, and playback options on the right.
-- **Dual-Pod Dock:** Volume sliders and interactive Now Playing pill with timeline scrubber and transport controls docked seamlessly at the bottom.
-
-#### ⚙️ Settings Modal & Menu Overhauls
-- **Two-Pane Desktop Settings:** Replaced horizontal tab strip with a structured left navigation sidebar categorized into Audio & Voice, Controls & Keys, and System & Storage.
-- **Sleek Controls:** Built with custom \`<Slider>\` components, iOS/macOS-style \`<ToggleSwitch>\` pills, and subtle Obsidian & Cyan device routing cards.
-- **Subtle VB-Cable Status Card:** Replaced saturated green banner with a clean, low-profile Obsidian indicator card.
-
-#### ✏️ Direct Sound Editing
-- **Pencil Edit Button:** The pencil icon beside sound titles in both the main app Control Panel and in-game HUD now opens \`EditSoundModal\` directly to edit sound title, artist credits, and cover artwork in one click.
-
-#### 🗑️ Clean Single-Pane Modals
-- **Archive & YouTube Menus:** Streamlined Deleted Sounds Archive and YouTube Music Downloader by removing sidebars and creating focused, responsive single-pane interfaces with full audio preview and batch downloads.`,
+      body: `- Redesigned the main app, in-game overlay, and Prism Deck mobile remote with a unified obsidian dark palette and 20px rounded surfaces.
+- Upgraded top navigation with circular-badge underline tabs, grouped filter pills, native 36px Windows title bar controls, and cleaner 18-bar waveforms.
+- Added smooth animations across actions, including live animated playing waveforms, gliding playback mode indicators, and button press feedback.
+- Rebuilt the Prism Deck desktop modal into four clean tabs (Access, Permissions, Devices, Activity) and fixed QR code contrast.
+- Cleaned up repository files and updated the GitHub README with new screenshots, Prism Deck details, and hotkey tables.`,
       draft: false,
       prerelease: false,
     }

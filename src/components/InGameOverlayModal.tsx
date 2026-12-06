@@ -14,7 +14,7 @@ import {
   Scissors,
   Trash2,
   Copy,
-  ArrowUpDown,
+  ChevronDown,
   Search,
   Clapperboard,
   Star,
@@ -23,14 +23,17 @@ import {
   Play,
   Pause,
   Pencil,
-  RotateCcw,
+  AudioWaveform,
+  Disc,
 } from 'lucide-react';
 import prismLogo from '../assets/Prism.png';
 import { audioEngine } from '../services/audioEngine';
 import { YouTubeSearchModal } from './YouTubeSearchModal';
 import { AudioTrimmerModal } from './AudioTrimmerModal';
 import { EditSoundModal } from './EditSoundModal';
+import { SoundCard } from './SoundCard';
 import { Slider } from './Slider';
+import { formatSoundDisplayTitle } from '../utils/soundDisplay';
 
 interface InGameOverlayModalProps {
   isOpen: boolean;
@@ -66,7 +69,6 @@ interface InGameOverlayModalProps {
 export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   isOpen,
   isStandaloneOverlay = false,
-  enableFrostedGlass = true,
   sounds: initialSounds,
   activeSoundIds,
   pausedSoundIds = [],
@@ -99,7 +101,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   const [isHudTrimmerOpen, setIsHudTrimmerOpen] = useState(false);
   const [isHudEditOpen, setIsHudEditOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<'all' | 'favorites' | 'clips' | 'youtube'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'favorites' | 'clips' | 'audio' | 'youtube'>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'alphabetical' | 'most_played' | 'duration'>('newest');
   const [showSortMenu, setShowSortMenu] = useState(false);
   const volumeDebounceRef = useRef<any>(null);
@@ -169,18 +171,26 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   };
 
   const filteredSounds = useMemo(() => {
-    let result = sounds.filter((s) => {
+    const q = searchQuery.toLowerCase();
+    const result = sounds.filter((s) => {
       const matchSearch =
-        s.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (s.author && s.author.toLowerCase().includes(searchQuery.toLowerCase()));
+        !q ||
+        s.title.toLowerCase().includes(q) ||
+        formatSoundDisplayTitle(s).toLowerCase().includes(q) ||
+        (s.author && s.author.toLowerCase().includes(q));
+
+      const isClip = s.source === 'clip' || s.title.toLowerCase().startsWith('clipped');
+      const isYt = isYouTubeSound(s);
 
       let matchFilter = true;
       if (activeFilter === 'favorites') {
         matchFilter = !!s.isFavorite;
       } else if (activeFilter === 'clips') {
-        matchFilter = s.source === 'clip' || s.title.toLowerCase().startsWith('clipped');
+        matchFilter = isClip;
       } else if (activeFilter === 'youtube') {
-        matchFilter = isYouTubeSound(s);
+        matchFilter = isYt;
+      } else if (activeFilter === 'audio') {
+        matchFilter = !isClip && !isYt;
       }
 
       return matchSearch && matchFilter;
@@ -315,15 +325,27 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   const selectedMode: ReproductionMode = selectedSound?.reproductionMode || 'stop';
 
   const activeFloatingSound = useMemo(() => {
-    if (!activeSoundIds || activeSoundIds.length === 0) return null;
-    for (let i = activeSoundIds.length - 1; i >= 0; i--) {
-      const match = sounds.find((s) => s.id === activeSoundIds[i]);
-      if (match) return match;
+    if (activeSoundIds && activeSoundIds.length > 0) {
+      for (let i = activeSoundIds.length - 1; i >= 0; i--) {
+        const match = sounds.find((s) => s.id === activeSoundIds[i]);
+        if (match) return match;
+      }
     }
-    return null;
-  }, [activeSoundIds, sounds]);
+    return selectedSound;
+  }, [activeSoundIds, sounds, selectedSound]);
 
-  const activeFloatingProgress = activeFloatingSound ? playbackProgressMap[activeFloatingSound.id] || 0 : 0;
+  const isFloatingSoundPlaying = activeFloatingSound ? activeSoundIds.includes(activeFloatingSound.id) : false;
+  const isFloatingPaused = activeFloatingSound ? localPausedIds.includes(activeFloatingSound.id) : false;
+  const activeFloatingProgress = activeFloatingSound && isFloatingSoundPlaying ? playbackProgressMap[activeFloatingSound.id] || 0 : 0;
+
+  const playbackModes: Array<{ id: ReproductionMode; label: string }> = [
+    { id: 'overlap', label: 'Overlap' },
+    { id: 'pause', label: 'Pause' },
+    { id: 'stop', label: 'Stop' },
+    { id: 'restart', label: 'Restart' },
+    { id: 'push_loop', label: 'Loop' },
+  ];
+  const activeModeIdx = Math.max(0, playbackModes.findIndex((m) => m.id === selectedMode));
 
   return (
     <div
@@ -332,171 +354,175 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
           onClose();
         }
       }}
-      className={`fixed inset-0 z-[9999] flex flex-col select-none overflow-hidden frosted-hud ${
+      className={`fixed inset-0 z-[9999] flex flex-col select-none overflow-hidden bg-[#060608] frosted-hud ${
         isStandaloneOverlay
-          ? 'w-full h-full rounded-2xl border border-white/[0.14] shadow-[0_24px_70px_rgba(0,0,0,0.78),inset_0_1px_0_0_rgba(255,255,255,0.16)]'
+          ? 'w-full h-full rounded-[20px] border border-white/[0.12]'
           : 'w-full h-full'
       }`}
     >
-      {/* Main HUD Full-View Container */}
+      {/* Main HUD Container */}
       <div
         data-hud-pod="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-full flex flex-col overflow-hidden bg-transparent"
+        className="w-full h-full flex flex-col overflow-hidden bg-[#060608]"
       >
-        {/* Top Header Bar */}
-        <header className="h-14 px-5 border-b border-white/[0.08] flex items-center justify-between bg-[#090c12]/60 backdrop-blur-xl shrink-0">
-          {/* Left: Brand Identity & Open Main App */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2.5">
-              <img src={prismLogo} alt="Prism" className="w-5 h-5 object-contain" />
-              <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold text-white tracking-tight">Prism HUD</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-accent" />
-              </div>
+        {/* Top Command Bar — Matches Main App */}
+        <header className="h-14 px-4 bg-[#060608] border-b border-white/[0.08] flex items-center justify-between gap-4 shrink-0">
+          {/* Left: Brand + Circular Sounds Tab + Search */}
+          <div className="flex items-center gap-4 flex-1 min-w-0 h-full">
+            <div className="flex items-center gap-2 shrink-0">
+              <img src={prismLogo} alt="PRISM" className="w-4 h-4 object-contain pointer-events-none" />
+              <span className="text-[12px] font-semibold text-white">PRISM</span>
             </div>
 
-            <button
-              type="button"
-              onClick={handleOpenMainApp}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white text-[11px] font-medium transition-colors cursor-pointer"
-              title="Open full PRISM desktop app"
-            >
-              <ExternalLink size={12} className="text-accent" />
-              <span>Open app</span>
-            </button>
-          </div>
+            <div className="relative h-full px-3 flex items-center gap-2.5 shrink-0">
+              <span className="w-7 h-7 rounded-full bg-white border border-white text-[#060608] flex items-center justify-center">
+                <AudioWaveform size={14} strokeWidth={2} />
+              </span>
+              <span className="text-[13px] font-semibold text-white">Sounds</span>
+              <span className="text-[10.5px] font-mono tabular-nums text-zinc-300">{sounds.length}</span>
+              <span
+                aria-hidden="true"
+                className="absolute left-1.5 right-1.5 bottom-[-1px] h-[2px] bg-white rounded-full"
+              />
+            </div>
 
-          {/* Center: Search & Segmented Filter Tabs */}
-          <div className="flex items-center gap-3">
-            <div className="relative w-64 md:w-72">
-              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <div className="relative flex items-center flex-1 max-w-xs">
+              <Search size={14} className="absolute left-3.5 text-zinc-500 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search sounds, clips, tags..."
-                className="w-full pl-8 pr-7 py-1.5 bg-white/[0.04] border border-white/[0.08] focus:border-accent rounded-lg text-[12px] text-white placeholder-slate-500 focus:outline-none transition-colors"
+                placeholder="Search sounds"
+                className="w-full h-9 pl-9 pr-8 text-[12.5px] rounded-[20px] bg-[#0e0e12] border border-white/[0.075] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:bg-[#121218] focus:border-white/[0.22] transition-all duration-200"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  aria-label="Clear search"
+                  className="absolute right-2.5 text-zinc-400 hover:text-white transition-colors"
                 >
-                  <X size={12} />
+                  <X size={13} />
                 </button>
               )}
             </div>
-
-            {/* Segmented Filter Control */}
-            <div className="flex items-center bg-white/[0.03] p-0.5 rounded-lg border border-white/[0.08] shrink-0">
-              {([
-                { id: 'all', label: 'All' },
-                { id: 'favorites', label: 'Favorites' },
-                { id: 'clips', label: 'Clips' },
-                { id: 'youtube', label: 'YouTube' },
-              ] as const).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveFilter(tab.id)}
-                  className={`h-7 px-3 flex items-center justify-center rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                    activeFilter === tab.id
-                      ? 'bg-white/[0.12] text-white shadow-xs'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                </button>
-              ))}
-            </div>
           </div>
 
-          {/* Right Controls */}
-          <div className="flex items-center gap-2">
-            {/* Stop All Button */}
+          {/* Right Controls — Matches Main App */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenMainApp}
+              className="h-9 px-3 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] text-zinc-300 hover:text-white text-[12px] font-medium flex items-center gap-1.5 transition-all duration-200"
+            >
+              <ExternalLink size={12.5} className="text-zinc-400" />
+              <span>Open app</span>
+            </button>
+
             <button
               type="button"
               onClick={onStopAll}
               disabled={!hasActiveSounds}
-              className={`h-8 px-3 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition-colors border ${
+              aria-label="Stop all"
+              className={`w-9 h-9 rounded-[20px] flex items-center justify-center transition-all duration-200 border ${
                 hasActiveSounds
-                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-300 cursor-pointer hover:bg-rose-500/25'
-                  : 'bg-white/[0.02] border-white/[0.06] text-slate-500 cursor-not-allowed opacity-50'
+                  ? 'bg-[#16161b] hover:bg-rose-500/15 border-white/[0.14] hover:border-rose-500/40 text-white hover:text-rose-300'
+                  : 'bg-[#0e0e12] border-white/[0.075] text-zinc-500 opacity-50'
               }`}
             >
-              <Square size={11} className={hasActiveSounds ? 'fill-current' : ''} />
-              <span>Stop all</span>
-              {activeSoundIds.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[9.5px] font-mono font-bold leading-tight tabular-nums">
-                  {activeSoundIds.length}
-                </span>
-              )}
+              <Square size={12} className="fill-current" />
             </button>
 
-            {/* Hear Myself Toggle */}
             {onToggleHearMyself && (
               <button
                 type="button"
                 onClick={onToggleHearMyself}
-                className={`w-8 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                aria-label="Mic monitor"
+                aria-pressed={hearMyself}
+                className={`w-9 h-9 rounded-[20px] flex items-center justify-center transition-all duration-200 border ${
                   hearMyself
-                    ? 'bg-accent/15 border-accent/40 text-accent'
-                    : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.08] text-slate-400 hover:text-white'
+                    ? 'bg-[#1c1c22] border-white/[0.22] text-white'
+                    : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-400 hover:text-white'
                 }`}
-                title={hearMyself ? 'Hear myself: On' : 'Hear myself: Off'}
               >
                 <Headphones size={14} />
               </button>
             )}
 
-            {/* Add Sound */}
             <button
               type="button"
               onClick={() => setIsHudYouTubeOpen(true)}
-              className="w-8 h-8 rounded-lg bg-accent text-slate-950 hover:brightness-110 active:scale-95 flex items-center justify-center transition-all cursor-pointer shadow-xs"
-              title="Download sound from YouTube"
+              className="group h-9 px-3.5 rounded-[20px] bg-accent text-accent-contrast font-semibold text-[12px] hover:opacity-92 active:scale-[0.96] flex items-center gap-1.5 transition-all duration-200"
             >
-              <Plus size={15} strokeWidth={2.5} />
+              <Plus size={14} strokeWidth={2.25} className="transition-transform duration-250 group-hover:rotate-90" />
+              <span>Add sound</span>
             </button>
 
-            {/* Close HUD */}
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              title="Close overlay (Esc)"
+              aria-label="Close overlay"
+              className="w-9 h-9 rounded-[20px] bg-[#0e0e12] hover:bg-[#c42b1c] border border-white/[0.075] hover:border-[#c42b1c] text-zinc-400 hover:text-white flex items-center justify-center transition-colors duration-150"
             >
               <X size={14} />
             </button>
           </div>
         </header>
 
-        {/* Main Content Area: Sound Grid + Inspector */}
+        {/* Main Content Area: Sound Grid + Floating Bottom Bar + Right Inspector */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Sound Library Grid */}
-          <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-transparent overflow-hidden">
-            {/* Library Subheader */}
-            <div className="flex items-center justify-between px-6 pt-3.5 pb-2 shrink-0">
-              <div className="flex items-baseline gap-2">
-                <h2 className="text-[14px] font-semibold text-white tracking-tight">Sound library</h2>
-                <span className="text-[11px] text-slate-400 tabular-nums">({filteredSounds.length})</span>
+          <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#060608] overflow-hidden">
+            {/* Filter + Sort Row — Matches Main App */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3 shrink-0">
+              <div
+                className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
+                role="tablist"
+                aria-label="Overlay filters"
+              >
+                {([
+                  { id: 'all', label: 'All' },
+                  { id: 'favorites', label: 'Favorites' },
+                  { id: 'clips', label: 'Clips' },
+                  { id: 'audio', label: 'Audio' },
+                  { id: 'youtube', label: 'YouTube' },
+                ] as const).map((tab) => {
+                  const isActive = activeFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setActiveFilter(tab.id)}
+                      className={`h-7 px-3 rounded-[20px] text-[12px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isActive
+                          ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
+                          : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Sorting Selector */}
+              {/* Sort Dropdown */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setShowSortMenu(!showSortMenu)}
-                  className="h-7 px-2.5 flex items-center gap-1.5 bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] rounded-md text-slate-300 hover:text-white text-[11px] font-medium transition-colors cursor-pointer"
+                  className="h-8 px-3 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] active:scale-95 flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-all duration-150"
                 >
-                  <ArrowUpDown size={11} className="text-accent" />
                   <span>Sort: {sortLabels[sortBy] || 'Recently added'}</span>
+                  <ChevronDown
+                    size={11}
+                    className={`text-zinc-400 transition-transform duration-200 ${showSortMenu ? 'rotate-180' : ''}`}
+                  />
                 </button>
 
                 {showSortMenu && (
-                  <div className="absolute right-0 top-full mt-1 w-40 frosted-dropdown bg-[#0e1219]/50 backdrop-blur-2xl border border-white/[0.14] rounded-xl p-1 z-[100] shadow-2xl">
+                  <div className="absolute right-0 top-9.5 w-40 rounded-[20px] frosted-dropdown bg-[#111115] border border-white/[0.1] p-1.5 z-[100] flex flex-col gap-0.5">
                     {(Object.keys(sortLabels) as (keyof typeof sortLabels)[]).map((key) => (
                       <button
                         key={key}
@@ -505,12 +531,14 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                           setSortBy(key as any);
                           setShowSortMenu(false);
                         }}
-                        className={`w-full px-3 py-1.5 text-left text-[11px] font-medium flex items-center justify-between hover:bg-white/[0.06] transition-colors cursor-pointer ${
-                          sortBy === key ? 'text-accent font-semibold' : 'text-slate-300'
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[20px] text-[11.5px] transition-colors ${
+                          sortBy === key
+                            ? 'bg-[#1c1c22] text-white font-medium'
+                            : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
                         }`}
                       >
                         <span>{sortLabels[key]}</span>
-                        {sortBy === key && <Check size={12} className="text-accent" />}
+                        {sortBy === key && <Check size={12} className="text-white" />}
                       </button>
                     ))}
                   </div>
@@ -518,480 +546,399 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               </div>
             </div>
 
-            {/* Sound Cards Grid */}
-            <div className="flex-1 overflow-y-auto px-6 py-2 pb-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 content-start auto-rows-max">
+            {/* Sound Cards Grid — Uses Real SoundCard (18-bar Waveforms & Clean Titles) */}
+            <div className="flex-1 overflow-y-auto px-5 pb-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 content-start auto-rows-max items-start">
               {filteredSounds.length === 0 ? (
-                <div className="col-span-full py-20 text-center text-slate-500 text-[13px] font-medium">
-                  No sounds match your search.
+                <div className="col-span-full py-20 text-center text-zinc-500 text-[13px] font-medium">
+                  No sounds found
                 </div>
               ) : (
-                filteredSounds.map((sound) => {
-                  const isPlaying = activeSoundIds.includes(sound.id);
-                  const isSelected = selectedSoundId === sound.id;
-                  const hasThumbnail = !!sound.thumbnail;
-                  const isClipSound = sound.source === 'clip' || sound.title.toLowerCase().startsWith('clipped');
-
-                  return (
-                    <div
-                      key={sound.id}
-                      onClick={() => {
-                        setSelectedSoundId(sound.id);
-                        onPlaySound(sound);
-                      }}
-                      className="group relative flex flex-col cursor-pointer select-none transition-all duration-200"
-                    >
-                      {/* Ambient Thumbnail Color Glow (Radiating outward past card borders) */}
-                      {hasThumbnail ? (
-                        <div
-                          className={`ambient-glow absolute -inset-3 rounded-2xl bg-cover bg-center blur-2xl pointer-events-none transition-opacity duration-300 ${
-                            isSelected || isPlaying ? 'opacity-55' : 'opacity-35'
-                          }`}
-                          style={{ backgroundImage: `url(${sound.thumbnail})` }}
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <div
-                          className={`ambient-glow absolute -inset-3 rounded-2xl bg-accent/20 blur-2xl pointer-events-none transition-opacity duration-300 ${
-                            isSelected || isPlaying ? 'opacity-35' : 'opacity-15'
-                          }`}
-                          aria-hidden="true"
-                        />
-                      )}
-
-                      {/* Frosted Glass Card Surface */}
-                      <div
-                        className={`frosted-card relative flex flex-col p-2 rounded-xl border transition-colors duration-200 overflow-hidden ${
-                          isSelected
-                            ? 'bg-[#122538]/85 border-accent/80 backdrop-blur-2xl shadow-md ring-1 ring-accent/35'
-                            : isPlaying
-                            ? 'bg-[#102030]/80 border-accent/60 backdrop-blur-2xl shadow-md ring-1 ring-accent/25'
-                            : 'bg-[#0e1219]/78 hover:bg-[#141a25]/88 border-white/[0.09] hover:border-white/[0.2] backdrop-blur-2xl shadow-[0_4px_16px_rgba(0,0,0,0.4)]'
-                        }`}
-                      >
-                        {/* Subtle top specular highlight */}
-                        <div className="absolute inset-0 bg-gradient-to-b from-white/[0.05] to-transparent pointer-events-none" />
-
-                        {/* Media Area */}
-                        <div className="relative z-10 w-full aspect-[4/3] rounded-lg bg-black/50 border border-white/[0.08] flex items-center justify-center overflow-hidden shadow-sm">
-                          {hasThumbnail ? (
-                            <img
-                              src={sound.thumbnail}
-                              alt={sound.title}
-                              className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-200"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400">
-                              {isClipSound ? (
-                                <Clapperboard size={22} className="text-accent opacity-80" />
-                              ) : (
-                                <Music size={22} className="text-accent opacity-80" />
-                              )}
-                            </div>
-                          )}
-
-                          {/* Top-Left Hotkey Badge */}
-                          {sound.hotkey && (
-                            <div className="absolute top-1.5 left-1.5 z-20">
-                              <span className="px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-xs border border-white/10 text-[9.5px] font-mono font-medium text-slate-200 leading-none">
-                                {sound.hotkey}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Top-Right Favorite Star */}
-                          {sound.isFavorite && (
-                            <div className="absolute top-1.5 right-1.5 p-1 rounded-md bg-black/70 text-amber-400 z-20">
-                              <Star size={11} className="fill-amber-400" />
-                            </div>
-                          )}
-
-                          {/* Duration Badge */}
-                          {sound.duration > 0 && (
-                            <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-xs text-[9.5px] font-mono font-medium text-slate-300 pointer-events-none tabular-nums">
-                              {Math.floor(sound.duration / 60)}:{Math.floor(sound.duration % 60).toString().padStart(2, '0')}
-                            </span>
-                          )}
-
-                          {/* Micro-Equalizer when Playing */}
-                          {isPlaying && (
-                            <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-15 pointer-events-none">
-                              <div className="w-8 h-8 rounded-full bg-black/80 border border-accent/40 flex items-center justify-center shadow-md">
-                                <div className="flex items-end gap-[2.5px] h-3 w-3 justify-center">
-                                  <span className="w-[2px] bg-accent rounded-full animate-[bounce_0.6s_infinite_alternate]" style={{ height: '55%' }} />
-                                  <span className="w-[2px] bg-accent rounded-full animate-[bounce_0.8s_infinite_alternate]" style={{ height: '100%' }} />
-                                  <span className="w-[2px] bg-accent rounded-full animate-[bounce_0.5s_infinite_alternate]" style={{ height: '75%' }} />
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Title */}
-                        <div className="relative z-10 w-full mt-1.5 px-0.5">
-                          <span className="text-[11.5px] font-medium text-slate-200 group-hover:text-white leading-tight line-clamp-1 break-words">
-                            {sound.title}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
+                filteredSounds.map((sound) => (
+                  <SoundCard
+                    key={sound.id}
+                    sound={sound}
+                    isSelected={selectedSoundId === sound.id}
+                    isPlaying={activeSoundIds.includes(sound.id)}
+                    accentColor={accent}
+                    onSelect={() => setSelectedSoundId(sound.id)}
+                    onPlay={() => onPlaySound(sound)}
+                  />
+                ))
               )}
             </div>
 
-            {/* Bottom Dock: Unified Transport and Volume Strip (Docked frosted glass, no dead space) */}
-            <div className="w-full px-6 py-2.5 border-t border-white/[0.08] bg-[#0b0f17]/75 backdrop-blur-2xl flex items-center justify-between gap-4 select-none shrink-0 z-20">
-              {/* Volume Faders: Master Output & Mic Gain */}
-              <div className="flex items-center gap-4 shrink-0">
-                <div className="flex items-center gap-2">
-                  <Volume2 size={14} className="text-accent shrink-0" />
-                  <Slider
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={speakerVolume}
-                    onChange={(val) => onSpeakerVolumeChange(val)}
-                    className="w-24"
-                  />
-                  <span className="font-mono text-[11px] font-medium text-slate-300 w-8 text-right tabular-nums">
-                    {speakerVolume}%
-                  </span>
-                </div>
-
-                {onMicProjectionVolumeChange && (
-                  <div className="flex items-center gap-2 pl-3 border-l border-white/[0.08]">
-                    <Mic size={14} className="text-accent shrink-0" />
+            {/* Floating Bottom Bar — Matches BottomToolbar.tsx */}
+            <div className="w-full px-3 pb-3 pt-1 select-none shrink-0 z-20">
+              <div className="w-full h-12 bg-[#0e0e11] frosted-bottom-pill border border-white/[0.085] rounded-[20px] px-4 flex items-center justify-between gap-3">
+                {/* Left: Speaker & Mic Sliders */}
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <Volume2 size={14} className="text-zinc-400 shrink-0" />
                     <Slider
                       min={0}
                       max={200}
                       step={1}
-                      value={micProjectionVolume}
-                      onChange={(val) => onMicProjectionVolumeChange(val)}
-                      className="w-24"
+                      value={speakerVolume}
+                      fillColor="rgba(255, 255, 255, 0.85)"
+                      onChange={(val) => onSpeakerVolumeChange(val)}
+                      className="w-20"
                     />
-                    <span className="font-mono text-[11px] font-medium text-slate-300 w-8 text-right tabular-nums">
-                      {micProjectionVolume}%
+                    <span className="font-mono text-[10.5px] font-medium text-zinc-400 w-8 text-right tabular-nums">
+                      {speakerVolume}%
                     </span>
                   </div>
-                )}
-              </div>
 
-              {/* Now Playing Console & Scrubber */}
-              <div className="flex-1 flex items-center justify-between gap-3 min-w-0">
-                <div className="flex items-center gap-2.5 min-w-0 max-w-[200px]">
-                  <div className="w-8 h-8 rounded-md bg-white/[0.04] border border-white/[0.08] overflow-hidden flex items-center justify-center text-slate-500 shrink-0">
-                    {activeFloatingSound?.thumbnail ? (
-                      <img
-                        src={activeFloatingSound.thumbnail}
-                        alt={activeFloatingSound.title}
-                        className="w-full h-full object-cover"
+                  {onMicProjectionVolumeChange && (
+                    <div className="flex items-center gap-1.5 pl-2.5 border-l border-white/[0.07]">
+                      <Mic size={14} className="text-zinc-400 shrink-0" />
+                      <Slider
+                        min={0}
+                        max={200}
+                        step={1}
+                        value={micProjectionVolume}
+                        fillColor="rgba(255, 255, 255, 0.85)"
+                        onChange={(val) => onMicProjectionVolumeChange(val)}
+                        className="w-20"
                       />
-                    ) : (
-                      <Music size={14} className="text-accent opacity-75" />
-                    )}
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="text-[12px] font-medium text-white truncate" title={activeFloatingSound?.title || 'No sound active'}>
-                      {activeFloatingSound ? activeFloatingSound.title : 'Ready'}
-                    </span>
-                    <span className="text-[10px] text-slate-400 truncate">
-                      {activeFloatingSound?.author || (activeFloatingSound ? 'Playing' : 'Select a sound to play')}
-                    </span>
-                  </div>
+                      <span className="font-mono text-[10.5px] font-medium text-zinc-400 w-8 text-right tabular-nums">
+                        {micProjectionVolume}%
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                {/* Scrubber Timeline */}
-                <div className="flex-1 flex items-center min-w-0 px-3">
-                  <Slider
-                    min={0}
-                    max={1}
-                    step={0.002}
-                    value={activeFloatingProgress}
-                    onChange={(val) => {
-                      if (activeFloatingSound) {
+                {/* Center: Selected/Active Sound + Scrubber + Transport */}
+                <div className="flex-1 flex items-center justify-between gap-3 min-w-0 pl-3 border-l border-white/[0.07]">
+                  <div className="flex items-center gap-2.5 min-w-[100px] max-w-[190px] shrink">
+                    <div className="w-7 h-7 rounded-[20px] bg-[#060608] border border-white/[0.075] overflow-hidden flex items-center justify-center text-zinc-400 shrink-0">
+                      {activeFloatingSound?.thumbnail ? (
+                        <img
+                          src={activeFloatingSound.thumbnail}
+                          alt={activeFloatingSound.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <AudioWaveform size={14} className="text-zinc-400" />
+                      )}
+                    </div>
+                    <span className="text-[12px] font-medium text-zinc-100 truncate leading-tight">
+                      {activeFloatingSound ? formatSoundDisplayTitle(activeFloatingSound) : 'No selection'}
+                    </span>
+                  </div>
+
+                  <div className="flex-1 flex items-center min-w-[110px] px-1">
+                    <Slider
+                      min={0}
+                      max={1}
+                      step={0.002}
+                      value={activeFloatingProgress}
+                      fillColor="var(--accent-color)"
+                      onChange={(val) => {
+                        if (activeFloatingSound && isFloatingSoundPlaying) {
+                          if (window.soundboardAPI?.sendIpcCommand) {
+                            window.soundboardAPI.sendIpcCommand('sync-seek-sound', {
+                              soundId: activeFloatingSound.id,
+                              progress: val,
+                            });
+                          } else {
+                            audioEngine.seekSound(activeFloatingSound.id, val);
+                          }
+                        }
+                      }}
+                      disabled={!activeFloatingSound || !isFloatingSoundPlaying}
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!activeFloatingSound || !isFloatingSoundPlaying) return;
                         if (window.soundboardAPI?.sendIpcCommand) {
-                          window.soundboardAPI.sendIpcCommand('sync-seek-sound', {
+                          window.soundboardAPI.sendIpcCommand('sync-skip-sound', {
                             soundId: activeFloatingSound.id,
-                            progress: val,
+                            deltaSeconds: -5,
                           });
                         } else {
-                          audioEngine.seekSound(activeFloatingSound.id, val);
+                          audioEngine.skipSound(activeFloatingSound.id, -5);
                         }
-                      }
-                    }}
-                    disabled={!activeFloatingSound}
-                    className="w-full"
-                  />
-                </div>
+                      }}
+                      disabled={!activeFloatingSound || !isFloatingSoundPlaying}
+                      aria-label="Rewind 5s"
+                      className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors disabled:opacity-30"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
 
-                {/* Transport Controls */}
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!activeFloatingSound) return;
-                      if (window.soundboardAPI?.sendIpcCommand) {
-                        window.soundboardAPI.sendIpcCommand('sync-skip-sound', {
-                          soundId: activeFloatingSound.id,
-                          deltaSeconds: -5,
-                        });
-                      } else {
-                        audioEngine.skipSound(activeFloatingSound.id, -5);
-                      }
-                    }}
-                    disabled={!activeFloatingSound}
-                    title="Rewind 5s"
-                    className="p-1 rounded-md text-slate-400 hover:text-white transition-colors cursor-pointer disabled:opacity-30"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!activeFloatingSound) return;
+                        if (!isFloatingSoundPlaying) {
+                          onPlaySound(activeFloatingSound);
+                          return;
+                        }
+                        pauseLockUntilRef.current = Date.now() + 600;
+                        setLocalPausedIds((prev) =>
+                          prev.includes(activeFloatingSound.id)
+                            ? prev.filter((id) => id !== activeFloatingSound.id)
+                            : [...prev, activeFloatingSound.id]
+                        );
+                        if (window.soundboardAPI?.sendIpcCommand) {
+                          window.soundboardAPI.sendIpcCommand('sync-toggle-pause-sound', activeFloatingSound.id);
+                        } else {
+                          audioEngine.togglePlayPauseSound(activeFloatingSound.id);
+                        }
+                      }}
+                      disabled={!activeFloatingSound}
+                      aria-label={isFloatingSoundPlaying && !isFloatingPaused ? 'Pause' : 'Play'}
+                      className="w-7 h-7 rounded-[20px] bg-accent text-accent-contrast flex items-center justify-center transition-opacity disabled:opacity-30 hover:opacity-90 active:opacity-80"
+                    >
+                      {isFloatingSoundPlaying && !isFloatingPaused ? (
+                        <Pause size={12} className="fill-current" />
+                      ) : (
+                        <Play size={12} className="fill-current ml-0.5" />
+                      )}
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!activeFloatingSound) return;
-                      pauseLockUntilRef.current = Date.now() + 600;
-                      setLocalPausedIds((prev) =>
-                        prev.includes(activeFloatingSound.id)
-                          ? prev.filter((id) => id !== activeFloatingSound.id)
-                          : [...prev, activeFloatingSound.id]
-                      );
-                      if (window.soundboardAPI?.sendIpcCommand) {
-                        window.soundboardAPI.sendIpcCommand('sync-toggle-pause-sound', activeFloatingSound.id);
-                      } else {
-                        audioEngine.togglePlayPauseSound(activeFloatingSound.id);
-                      }
-                    }}
-                    disabled={!activeFloatingSound}
-                    title={activeFloatingSound && localPausedIds.includes(activeFloatingSound.id) ? 'Resume playback' : 'Pause playback'}
-                    className="w-7 h-7 rounded-full bg-accent text-slate-950 flex items-center justify-center transition-all cursor-pointer disabled:opacity-30 hover:brightness-110 active:scale-95"
-                  >
-                    {activeFloatingSound && !localPausedIds.includes(activeFloatingSound.id) ? (
-                      <Pause size={12} className="fill-current" />
-                    ) : (
-                      <Play size={12} className="fill-current ml-0.5" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!activeFloatingSound) return;
-                      if (window.soundboardAPI?.sendIpcCommand) {
-                        window.soundboardAPI.sendIpcCommand('sync-skip-sound', {
-                          soundId: activeFloatingSound.id,
-                          deltaSeconds: 5,
-                        });
-                      } else {
-                        audioEngine.skipSound(activeFloatingSound.id, 5);
-                      }
-                    }}
-                    disabled={!activeFloatingSound}
-                    title="Forward 5s"
-                    className="p-1 rounded-md text-slate-400 hover:text-white transition-colors cursor-pointer disabled:opacity-30"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!activeFloatingSound || !isFloatingSoundPlaying) return;
+                        if (window.soundboardAPI?.sendIpcCommand) {
+                          window.soundboardAPI.sendIpcCommand('sync-skip-sound', {
+                            soundId: activeFloatingSound.id,
+                            deltaSeconds: 5,
+                          });
+                        } else {
+                          audioEngine.skipSound(activeFloatingSound.id, 5);
+                        }
+                      }}
+                      disabled={!activeFloatingSound || !isFloatingSoundPlaying}
+                      aria-label="Forward 5s"
+                      className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors disabled:opacity-30"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Inspector Panel */}
+          {/* Right Inspector Sidebar — Matches ControlPanel.tsx */}
           {selectedSound ? (
-            <aside className="w-[320px] min-w-[320px] bg-[#0b0f17]/68 backdrop-blur-2xl border-l border-white/[0.08] p-4 flex flex-col justify-between overflow-y-auto shrink-0 select-none">
-              <div className="space-y-4">
-                {/* Actions Toolbar */}
-                <div className="grid grid-cols-4 gap-1.5">
+            <aside className="w-[296px] min-w-[296px] h-full bg-[#09090b] border-l border-white/[0.065] flex flex-col overflow-y-auto p-3.5 select-none gap-3.5 shrink-0">
+              {/* Top Utility Row */}
+              <div className="grid grid-cols-4 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsHudTrimmerOpen(true)}
+                  aria-label="Trim"
+                  className="group h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-all duration-150 active:scale-90"
+                >
+                  <Scissors size={14} className="transition-transform duration-200 group-hover:-rotate-12" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onDuplicateSound) onDuplicateSound(selectedSound);
+                  }}
+                  aria-label="Duplicate"
+                  className="group h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-all duration-150 active:scale-90"
+                >
+                  <Copy size={14} className="transition-transform duration-200 group-hover:scale-110" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onUpdateSound) onUpdateSound({ ...selectedSound, isFavorite: !selectedSound.isFavorite });
+                  }}
+                  aria-label={selectedSound.isFavorite ? 'Unfavorite' : 'Favorite'}
+                  className={`group h-8 rounded-[20px] border flex items-center justify-center transition-all duration-150 active:scale-90 ${
+                    selectedSound.isFavorite
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-400'
+                      : 'bg-[#111114] hover:bg-[#18181d] border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Star
+                    size={14}
+                    className={`transition-transform duration-200 ${
+                      selectedSound.isFavorite ? 'fill-amber-400 prism-star-active' : 'group-hover:scale-110'
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onDeleteSound) onDeleteSound(selectedSound.id);
+                  }}
+                  aria-label="Delete"
+                  className="group h-8 rounded-[20px] bg-[#111114] hover:bg-rose-500/15 border border-white/[0.07] hover:border-rose-500/35 text-zinc-400 hover:text-rose-400 flex items-center justify-center transition-all duration-150 active:scale-90"
+                >
+                  <Trash2 size={14} className="transition-transform duration-200 group-hover:scale-110" />
+                </button>
+              </div>
+
+              {/* Selected Sound Header */}
+              <div
+                key={selectedSound.id}
+                className="prism-panel-enter flex items-center gap-2.5 p-2 rounded-[20px] bg-[#101014] border border-white/[0.07]"
+              >
+                <div className="w-10 h-10 rounded-[14px] bg-[#060608] border border-white/[0.07] overflow-hidden flex items-center justify-center text-zinc-400 shrink-0">
+                  {selectedSound.thumbnail ? (
+                    <img src={selectedSound.thumbnail} alt={selectedSound.title} className="w-full h-full object-cover" />
+                  ) : selectedSound.source === 'clip' || selectedSound.title.toLowerCase().startsWith('clipped') ? (
+                    <Clapperboard size={16} className="text-zinc-400" />
+                  ) : (
+                    <Music size={16} className="text-zinc-400" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0 flex items-center justify-between gap-1">
+                  <h3 className="text-[13.5px] font-medium text-zinc-100 truncate">
+                    {formatSoundDisplayTitle(selectedSound)}
+                  </h3>
                   <button
                     type="button"
-                    onClick={() => setIsHudTrimmerOpen(true)}
-                    title="Audio trimmer"
-                    className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-accent flex items-center justify-center transition-colors cursor-pointer"
+                    onClick={() => setIsHudEditOpen(true)}
+                    aria-label="Rename"
+                    className="p-1 rounded-[20px] text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0"
                   >
-                    <Scissors size={14} />
+                    <Pencil size={12} />
                   </button>
+                </div>
+              </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (onDuplicateSound) onDuplicateSound(selectedSound);
-                    }}
-                    title="Duplicate sound"
-                    className="h-8 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                  >
-                    <Copy size={14} />
-                  </button>
+              {/* Hotkey Display */}
+              {selectedSound.hotkey && (
+                <div className="h-8 px-3 rounded-[20px] bg-[#15151a] border border-white/[0.14] text-zinc-100 text-[11.5px] font-mono font-medium flex items-center justify-center">
+                  {selectedSound.hotkey}
+                </div>
+              )}
 
-                  {onUpdateSound && (
+              {/* Sliders: Volume & Speed */}
+              <div className="space-y-1.5">
+                <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">
+                  <Volume2 size={13} className="text-zinc-400 shrink-0" />
+                  <span className="text-[11.5px] font-normal text-zinc-400 w-11">Volume</span>
+                  <Slider
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={selectedSound.volume ?? 100}
+                    fillColor="rgba(255, 255, 255, 0.88)"
+                    onChange={(val) => handleVolumeChange(val)}
+                    className="flex-1"
+                  />
+                  <span className="font-mono text-[11px] font-medium text-zinc-200 w-9 text-right tabular-nums">
+                    {selectedSound.volume ?? 100}%
+                  </span>
+                </div>
+
+                <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">
+                  <SlidersHorizontal size={13} className="text-zinc-400 shrink-0" />
+                  <span className="text-[11.5px] font-normal text-zinc-400 w-11">Speed</span>
+                  <Slider
+                    min={0.25}
+                    max={2.0}
+                    step={0.05}
+                    value={selectedSound.speed ?? 1.0}
+                    fillColor="rgba(255, 255, 255, 0.88)"
+                    onChange={(val) => handleSpeedChange(val)}
+                    className="flex-1"
+                  />
+                  <span className="font-mono text-[11px] font-medium text-zinc-200 w-9 text-right tabular-nums">
+                    {(selectedSound.speed ?? 1.0).toFixed(2)}x
+                  </span>
+                </div>
+              </div>
+
+              {/* Playback Mode — Gliding Indicator */}
+              <div>
+                <div className="text-[11.5px] font-medium text-zinc-400 mb-1.5">
+                  Playback
+                </div>
+                <div className="relative grid grid-cols-5 p-1 rounded-[20px] bg-[#0d0d10] border border-white/[0.065]">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(20%-1.6px)] rounded-[20px] bg-[#1d1d24] border border-white/[0.18] transition-transform duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{ transform: `translateX(${activeModeIdx * 100}%)` }}
+                  />
+                  {playbackModes.map((mode) => (
                     <button
+                      key={mode.id}
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onUpdateSound({ ...selectedSound, isFavorite: !selectedSound.isFavorite });
-                      }}
-                      title={selectedSound.isFavorite ? 'Remove favorite' : 'Add to favorites'}
-                      className={`h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                        selectedSound.isFavorite
-                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
-                          : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-slate-300 hover:text-white'
+                      onClick={() => handleModeChange(mode.id)}
+                      className={`relative z-10 h-7 rounded-[20px] text-[10.5px] font-medium transition-colors duration-200 flex items-center justify-center ${
+                        selectedMode === mode.id
+                          ? 'text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      <Star size={14} className={selectedSound.isFavorite ? 'fill-amber-400' : ''} />
+                      {mode.label}
                     </button>
-                  )}
-
-                  {onDeleteSound && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteSound(selectedSound.id);
-                      }}
-                      title="Delete sound"
-                      className="h-8 rounded-lg bg-white/[0.03] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/30 text-slate-300 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Sound Info Header */}
-                <div className="flex items-center gap-3 p-1">
-                  <div className="relative w-11 h-11 rounded-lg overflow-hidden border border-white/[0.08] bg-[#0e1219] shrink-0 flex items-center justify-center">
-                    {selectedSound.thumbnail ? (
-                      <img src={selectedSound.thumbnail} alt={selectedSound.title} className="w-full h-full object-cover" />
-                    ) : (
-                      <Music size={18} className="text-accent opacity-80" />
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <h3 className="text-[13px] font-semibold text-white truncate" title={selectedSound.title}>
-                        {selectedSound.title}
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => setIsHudEditOpen(true)}
-                        title="Edit sound details"
-                        className="p-1 text-slate-400 hover:text-accent transition-colors cursor-pointer shrink-0"
-                      >
-                        <Pencil size={12} />
-                      </button>
-                    </div>
-                    <p className="text-[11px] text-slate-400 truncate">
-                      {selectedSound.author || 'Sound effect'}
-                    </p>
-                    {selectedSound.hotkey && (
-                      <span className="inline-block mt-1 text-[9.5px] font-mono font-medium px-1.5 py-0.2 rounded bg-accent/15 border border-accent/30 text-accent">
-                        Key: {selectedSound.hotkey}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Faders: Volume and Speed */}
-                <div className="space-y-2">
-                  <div className="p-2.5 bg-white/[0.02] rounded-lg border border-white/[0.07] flex items-center gap-2.5">
-                    <Volume2 size={13} className="text-accent shrink-0" />
-                    <span className="text-[11px] font-medium text-slate-400 w-12">Volume</span>
-                    <Slider
-                      min={0}
-                      max={200}
-                      step={1}
-                      value={selectedSound.volume ?? 100}
-                      onChange={(val) => handleVolumeChange(val)}
-                      className="flex-1"
-                    />
-                    <span className="text-[11px] font-mono font-medium text-slate-200 w-10 text-right tabular-nums">
-                      {selectedSound.volume ?? 100}%
-                    </span>
-                  </div>
-
-                  <div className="p-2.5 bg-white/[0.02] rounded-lg border border-white/[0.07] flex items-center gap-2.5">
-                    <SlidersHorizontal size={13} className="text-accent shrink-0" />
-                    <span className="text-[11px] font-medium text-slate-400 w-12">Speed</span>
-                    <Slider
-                      min={0.25}
-                      max={2.0}
-                      step={0.05}
-                      value={selectedSound.speed ?? 1.0}
-                      onChange={(val) => handleSpeedChange(val)}
-                      className="flex-1"
-                    />
-                    <span className="text-[11px] font-mono font-medium text-slate-200 w-10 text-right tabular-nums">
-                      {(selectedSound.speed ?? 1.0).toFixed(2)}x
-                    </span>
-                  </div>
-                </div>
-
-                {/* Reproduction Mode */}
-                <div>
-                  <div className="text-[11px] font-medium text-slate-400 mb-2">
-                    Playback behavior
-                  </div>
-
-                  <div className="grid grid-cols-5 gap-1">
-                    {[
-                      { id: 'overlap' as ReproductionMode, label: 'Overlap', title: 'Play & Overlap' },
-                      { id: 'pause' as ReproductionMode, label: 'Pause', title: 'Play & Pause' },
-                      { id: 'stop' as ReproductionMode, label: 'Stop', title: 'Play & Stop' },
-                      { id: 'restart' as ReproductionMode, label: 'Restart', title: 'Play & Restart' },
-                      { id: 'push_loop' as ReproductionMode, label: 'Loop', title: 'Play & Loop' },
-                    ].map((mode) => (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        onClick={() => handleModeChange(mode.id)}
-                        title={mode.title}
-                        className={`h-8 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer border flex items-center justify-center ${
-                          selectedMode === mode.id
-                            ? 'bg-accent/20 border-accent/60 text-accent shadow-xs'
-                            : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
-                        }`}
-                      >
-                        {mode.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Reproduction Options Toggles */}
-                <div className="space-y-1.5 pt-1">
-                  <div className="text-[11px] font-medium text-slate-400 mb-1.5">
-                    Options
-                  </div>
-
-                  {[
-                    { key: 'stopOtherSounds' as const, label: 'Stop other sounds' },
-                    { key: 'muteOtherSounds' as const, label: 'Mute other sounds' },
-                    { key: 'muteVoice' as const, label: 'Mute voice while playing' },
-                    { key: 'loop' as const, label: 'Loop continuously' },
-                  ].map((opt) => (
-                    <div
-                      key={opt.key}
-                      onClick={() => handleOptionToggle(opt.key)}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.06] cursor-pointer transition-colors"
-                    >
-                      <span className="text-[11px] text-slate-300 font-medium">{opt.label}</span>
-                      <div
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center transition-colors ${
-                          selectedOptions[opt.key]
-                            ? 'bg-accent text-slate-950 font-bold'
-                            : 'border border-white/20 bg-white/[0.03]'
-                        }`}
-                      >
-                        {selectedOptions[opt.key] && <Check size={10} strokeWidth={3} />}
-                      </div>
-                    </div>
                   ))}
                 </div>
               </div>
+
+              {/* Playback Options — Pill Toggle Switches */}
+              <div className="space-y-1.5">
+                <div className="text-[11.5px] font-medium text-zinc-400 mb-1.5">
+                  Options
+                </div>
+
+                {[
+                  { key: 'stopOtherSounds' as const, label: 'Stop other sounds' },
+                  { key: 'muteOtherSounds' as const, label: 'Mute other sounds' },
+                  { key: 'muteVoice' as const, label: 'Mute mic' },
+                  { key: 'loop' as const, label: 'Loop' },
+                ].map(({ key, label }) => {
+                  const isChecked = !!selectedOptions[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="switch"
+                      aria-checked={isChecked}
+                      onClick={() => handleOptionToggle(key)}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-[20px] bg-[#101014] hover:bg-[#16161b] border border-white/[0.065] hover:border-white/[0.12] transition-colors duration-200 text-left"
+                    >
+                      <span className="text-[12px] text-zinc-200 font-normal">{label}</span>
+                      <span
+                        className={`w-9 h-[18px] rounded-full border transition-colors duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] relative inline-flex items-center shrink-0 ${
+                          isChecked
+                            ? 'bg-accent border-transparent'
+                            : 'bg-transparent border-white/30'
+                        }`}
+                      >
+                        <span
+                          className={`block w-3 h-3 rounded-full transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                            isChecked
+                              ? 'translate-x-[19px] bg-[#060608]'
+                              : 'translate-x-[2px] bg-zinc-400'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </aside>
-          ) : null}
+          ) : (
+            <aside className="w-[296px] min-w-[296px] h-full bg-[#09090b] border-l border-white/[0.065] flex flex-col items-center justify-center p-6 text-center select-none shrink-0">
+              <div className="w-10 h-10 rounded-[20px] bg-[#111114] border border-white/[0.07] flex items-center justify-center mb-2.5 text-zinc-500">
+                <Disc size={18} />
+              </div>
+              <h3 className="text-[13px] font-medium text-zinc-300">No selection</h3>
+            </aside>
+          )}
         </div>
       </div>
 
@@ -1014,7 +961,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
           isOpen={isHudTrimmerOpen}
           onClose={() => setIsHudTrimmerOpen(false)}
           accentColor={accent}
-          onSaveTrim={(id, start, end) => {
+          onSaveTrim={(_id, start, end) => {
             if (onUpdateSound) {
               onUpdateSound({
                 ...selectedSound,
@@ -1025,7 +972,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             }
             setIsHudTrimmerOpen(false);
           }}
-          onSaveAsNewTrim={(id, start, end) => {
+          onSaveAsNewTrim={(_id, start, end) => {
             if (onDuplicateSound) {
               onDuplicateSound({
                 ...selectedSound,

@@ -1654,10 +1654,13 @@ export const App: React.FC = () => {
                         <div className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
-                            className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-colors"
+                            className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] active:scale-95 flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-all duration-150"
                           >
                             <span>Sort: {sortLabels[sortBy] || 'Recently added'}</span>
-                            <ChevronDown size={11} className="text-zinc-400" />
+                            <ChevronDown
+                              size={11}
+                              className={`text-zinc-400 transition-transform duration-200 ${showSortMenu ? 'rotate-180' : ''}`}
+                            />
                           </button>
                           {showSortMenu && (
                             <div className="absolute right-0 top-9 w-40 rounded-[20px] frosted-dropdown bg-[#111115] border border-white/[0.1] p-1.5 z-50 flex flex-col gap-0.5">
@@ -1822,10 +1825,13 @@ export const App: React.FC = () => {
                         <div className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
-                            className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-colors"
+                            className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] active:scale-95 flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-all duration-150"
                           >
                             <span>Sort: {sortLabels[sortBy] || 'Recently added'}</span>
-                            <ChevronDown size={11} className="text-zinc-400" />
+                            <ChevronDown
+                              size={11}
+                              className={`text-zinc-400 transition-transform duration-200 ${showSortMenu ? 'rotate-180' : ''}`}
+                            />
                           </button>
                           {showSortMenu && (
                             <div className="absolute right-0 top-9 w-40 rounded-[20px] frosted-dropdown bg-[#111115] border border-white/[0.1] p-1.5 z-50 flex flex-col gap-0.5">

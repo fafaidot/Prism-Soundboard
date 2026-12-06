@@ -52,6 +52,8 @@ import {
 } from './api';
 import { PinGate } from './components/PinGate';
 import { SoundEditSheet } from './components/SoundEditSheet';
+import { formatSoundDisplayTitle } from '../utils/soundDisplay';
+import { getPlaceholderPeaks } from '../services/waveformCache';
 import { AddSoundSheet } from './components/AddSoundSheet';
 import prismLogo from '../assets/Prism.png';
 
@@ -100,7 +102,7 @@ export const MobileApp: React.FC = () => {
   const [progressMap, setProgressMap] = useState<Record<string, number>>({});
   const [activePlaybacks, setActivePlaybacks] = useState<ActivePlaybackEntry[]>([]);
   const [settings, setSettings] = useState<RemoteSettingsSnapshot>({
-    accentColor: '#38bdf8',
+    accentColor: '#ffffff',
     theme: 'dark',
     masterSpeakerVolume: 100,
     masterMicVolume: 100,
@@ -180,7 +182,7 @@ export const MobileApp: React.FC = () => {
   }, [token]);
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--accent', settings.accentColor || '#38bdf8');
+    document.documentElement.style.setProperty('--accent', settings.accentColor || '#ffffff');
   }, [settings.accentColor]);
 
   const applyPermissions = (session?: RemoteSessionInfo) => {
@@ -538,7 +540,7 @@ export const MobileApp: React.FC = () => {
 
   if (isTempLocked) {
     return (
-      <div className="min-h-[100dvh] w-full bg-[#07090e] flex flex-col items-center justify-between px-6 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] select-none relative overflow-hidden">
+      <div className="min-h-[100dvh] w-full bg-[#060608] flex flex-col items-center justify-between px-6 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] select-none relative overflow-hidden">
         <div
           className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[360px] h-[220px] rounded-full blur-[110px] opacity-20"
           style={{ background: '#f59e0b' }}
@@ -619,7 +621,7 @@ export const MobileApp: React.FC = () => {
 
   if (sessionRole === 'guest' && requiresName) {
     return (
-      <div className="min-h-[100dvh] w-full bg-[#07090e] flex flex-col items-center justify-between px-6 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] select-none relative overflow-hidden">
+      <div className="min-h-[100dvh] w-full bg-[#060608] flex flex-col items-center justify-between px-6 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] select-none relative overflow-hidden">
         <div
           className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[360px] h-[220px] rounded-full blur-[110px] opacity-25"
           style={{ background: 'var(--accent)' }}
@@ -653,12 +655,12 @@ export const MobileApp: React.FC = () => {
           }}
           className="w-full max-w-xs flex flex-col items-center gap-4 my-auto relative z-10"
         >
-          <div className="w-12 h-12 rounded-2xl bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-sky-400">
-            <User size={21} />
+          <div className="w-11 h-11 rounded-full bg-white text-[#060608] flex items-center justify-center">
+            <User size={19} strokeWidth={2.2} />
           </div>
           <div className="text-center space-y-1">
-            <h1 className="text-[20px] font-bold tracking-tight text-white">What's your name?</h1>
-            <p className="text-[12.5px] text-slate-400">Shown on the host soundboard</p>
+            <h1 className="text-[19px] font-semibold tracking-tight text-white">What's your name?</h1>
+            <p className="text-[12.5px] text-zinc-400">Shown on the host soundboard</p>
           </div>
 
           <input
@@ -671,7 +673,7 @@ export const MobileApp: React.FC = () => {
               setNameError(null);
             }}
             placeholder="Your name"
-            className="w-full h-12 px-4 rounded-2xl bg-white/[0.06] border border-white/[0.12] text-[15px] font-medium text-white placeholder-slate-500 focus:outline-none focus:border-sky-400 text-center"
+            className="w-full h-12 px-4 rounded-[20px] bg-[#111114] border border-white/[0.08] text-[15px] font-medium text-white placeholder-zinc-500 focus:outline-none focus:border-white/[0.25] text-center transition-colors"
           />
 
           {nameError && <p className="text-[12px] text-rose-400 font-semibold">{nameError}</p>}
@@ -679,8 +681,7 @@ export const MobileApp: React.FC = () => {
           <button
             type="submit"
             disabled={!friendNameInput.trim() || submittingName}
-            style={{ backgroundColor: 'var(--accent)' }}
-            className="w-full h-12 rounded-2xl text-slate-950 font-bold text-[14px] flex items-center justify-center gap-2 disabled:opacity-45 cursor-pointer"
+            className="w-full h-12 rounded-[20px] bg-white text-[#060608] font-semibold text-[14px] flex items-center justify-center gap-2 disabled:opacity-45 active:scale-95 transition-all cursor-pointer"
           >
             {submittingName ? <Loader2 size={17} className="animate-spin" /> : 'Continue'}
           </button>
@@ -815,40 +816,40 @@ export const MobileApp: React.FC = () => {
 
   return (
     <div
-      className={`min-h-[100dvh] w-full bg-[#07090e] text-white flex flex-col ${
-        showBottomDock ? (nowPlayingSound ? 'pb-28' : 'pb-16') : 'pb-6'
+      className={`min-h-[100dvh] w-full bg-[#060608] text-white flex flex-col ${
+        showBottomDock ? (nowPlayingSound ? 'pb-30' : 'pb-18') : 'pb-6'
       }`}
     >
-      {/* Clean Top Bar: Brand + Role on Left, Labeled Quick Actions + Activity + Leave on Right */}
-      <header className="sticky top-0 z-30 bg-[#07090e]/95 border-b border-white/[0.08] pl-[max(1rem,calc(env(safe-area-inset-left)+0.75rem))] pr-[max(1rem,calc(env(safe-area-inset-right)+0.75rem))] pt-[max(0.5rem,env(safe-area-inset-top))] pb-2.5 space-y-2.5">
+      {/* Obsidian Top Bar */}
+      <header className="sticky top-0 z-30 bg-[#060608]/95 border-b border-white/[0.075] pl-[max(1rem,calc(env(safe-area-inset-left)+0.75rem))] pr-[max(1rem,calc(env(safe-area-inset-right)+0.75rem))] pt-[max(0.6rem,env(safe-area-inset-top))] pb-2.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           {/* Left: Brand & Live Connection */}
           <div className="flex items-center gap-2 min-w-0">
-            <img src={prismLogo} alt="Prism" className="w-5 h-5 object-contain shrink-0" />
-            <span className="text-[14.5px] font-bold tracking-tight text-white truncate">
-              Prism
+            <img src={prismLogo} alt="PRISM" className="w-4.5 h-4.5 object-contain shrink-0" />
+            <span className="text-[14px] font-semibold tracking-tight text-white truncate">
+              Prism Deck
             </span>
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                isStreamConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                isStreamConnected ? 'bg-emerald-400 prism-live-dot' : 'bg-amber-400 animate-pulse'
               }`}
               title={isStreamConnected ? 'Connected' : 'Reconnecting'}
             />
           </div>
 
-          {/* Right: Labeled Capture Actions, Notifications, Exit */}
+          {/* Right: Capture Actions, Activity, Exit */}
           <div className="flex items-center gap-1.5 shrink-0">
             {permissions.canAudioClip && (
               <button
                 type="button"
                 disabled={isRecordingClip}
                 onClick={handleTriggerAudioClip}
-                className="h-8 px-2.5 rounded-xl bg-white/[0.06] active:bg-white/[0.14] border border-white/[0.1] text-[11.5px] font-semibold text-slate-100 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                className="h-8 px-2.5 rounded-[20px] bg-[#111114] active:bg-[#1c1c23] border border-white/[0.08] text-[11.5px] font-medium text-zinc-200 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
               >
                 {isRecordingClip ? (
-                  <Loader2 size={13} className="animate-spin text-sky-400" />
+                  <Loader2 size={13} className="animate-spin text-white" />
                 ) : (
-                  <Scissors size={13} style={{ color: 'var(--accent)' }} />
+                  <Scissors size={13} className="text-zinc-300" />
                 )}
                 <span>Clip {settings.recordDuration || 5}s</span>
               </button>
@@ -859,12 +860,12 @@ export const MobileApp: React.FC = () => {
                 type="button"
                 disabled={isTriggeringVideoClip}
                 onClick={handleTriggerVideoClip}
-                className="h-8 px-2.5 rounded-xl bg-white/[0.06] active:bg-white/[0.14] border border-white/[0.1] text-[11.5px] font-semibold text-slate-100 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                className="h-8 px-2.5 rounded-[20px] bg-[#111114] active:bg-[#1c1c23] border border-white/[0.08] text-[11.5px] font-medium text-zinc-200 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
               >
                 {isTriggeringVideoClip ? (
-                  <Loader2 size={13} className="animate-spin text-sky-400" />
+                  <Loader2 size={13} className="animate-spin text-white" />
                 ) : (
-                  <Video size={13} style={{ color: 'var(--accent)' }} />
+                  <Video size={13} className="text-zinc-300" />
                 )}
                 <span>Vid {settings.videoClipDuration || 30}s</span>
               </button>
@@ -879,9 +880,10 @@ export const MobileApp: React.FC = () => {
                   return next;
                 });
               }}
-              style={showNotifications ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition-colors relative ${
-                showNotifications ? 'bg-white/[0.1]' : 'bg-white/[0.05] border-white/[0.09] text-slate-300'
+              className={`w-8 h-8 rounded-[20px] border flex items-center justify-center active:scale-90 transition-all cursor-pointer relative ${
+                showNotifications
+                  ? 'bg-[#1c1c23] border-white/[0.2] text-white'
+                  : 'bg-[#111114] border-white/[0.08] text-zinc-400 hover:text-white'
               }`}
               aria-label="Activity notifications"
             >
@@ -897,8 +899,7 @@ export const MobileApp: React.FC = () => {
               type="button"
               onClick={handleLock}
               aria-label="Disconnect and lock"
-              title="Disconnect"
-              className="h-8 px-2.5 rounded-xl bg-white/[0.05] active:bg-white/[0.14] border border-white/[0.09] text-slate-300 text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer"
+              className="h-8 px-2.5 rounded-[20px] bg-[#111114] active:bg-[#1c1c23] border border-white/[0.08] text-zinc-300 text-[11.5px] font-medium flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
             >
               <LogOut size={13} />
               <span className="hidden xs:inline sm:inline">Exit</span>
@@ -906,26 +907,26 @@ export const MobileApp: React.FC = () => {
           </div>
         </div>
 
-        {/* Always-Visible Search + One-Tap Filter Pills */}
+        {/* Search + Obsidian Segmented Filter Pills */}
         <div className="space-y-2">
           <div className="relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 tab === 'videos'
-                  ? `Search ${videoClips.length} video clips...`
-                  : `Search ${sounds.length} sounds...`
+                  ? `Search ${videoClips.length} videos`
+                  : `Search ${sounds.length} sounds`
               }
-              className="w-full h-9 pl-8.5 pr-8 rounded-xl bg-white/[0.05] border border-white/[0.09] text-[12.5px] text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+              className="w-full h-9 pl-9 pr-8 rounded-[20px] bg-[#0e0e12] border border-white/[0.075] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:bg-[#121218] focus:border-white/[0.22] transition-all"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
                 aria-label="Clear search"
               >
                 <X size={14} />
@@ -934,40 +935,33 @@ export const MobileApp: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {[
-              { id: 'all', label: `All (${sounds.length})` },
-              { id: 'favorites', label: favoriteCount > 0 ? `Favorites (${favoriteCount})` : 'Favorites' },
-              { id: 'clips', label: clipCount > 0 ? `Clips (${clipCount})` : 'Clips' },
-              { id: 'youtube', label: 'YouTube' },
-              ...(permissions.canVideoClip
-                ? [{ id: 'videos', label: `Videos (${videoClips.length})` }]
-                : []),
-            ].map((item) => {
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id as any)}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: 'color-mix(in srgb, var(--accent) 20%, transparent)',
-                          borderColor: 'color-mix(in srgb, var(--accent) 65%, transparent)',
-                          color: '#ffffff',
-                        }
-                      : undefined
-                  }
-                  className={`h-7 px-3 rounded-full text-[11.5px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? ''
-                      : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+            <div className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075] shrink-0">
+              {[
+                { id: 'all', label: `All (${sounds.length})` },
+                { id: 'favorites', label: favoriteCount > 0 ? `Favorites (${favoriteCount})` : 'Favorites' },
+                { id: 'clips', label: clipCount > 0 ? `Clips (${clipCount})` : 'Clips' },
+                { id: 'youtube', label: 'YouTube' },
+                ...(permissions.canVideoClip
+                  ? [{ id: 'videos', label: `Video (${videoClips.length})` }]
+                  : []),
+              ].map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id as any)}
+                    className={`h-7 px-3 rounded-[20px] text-[11.5px] border transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
+                        : 'border-transparent text-zinc-400 hover:text-zinc-200 font-normal'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
             {hasActiveFilterOrSearch && (
               <button
                 type="button"
@@ -975,8 +969,7 @@ export const MobileApp: React.FC = () => {
                   setTab('all');
                   setSearchQuery('');
                 }}
-                style={{ color: 'var(--accent)' }}
-                className="h-7 px-2 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-7 px-2.5 rounded-[20px] text-[11px] font-medium text-zinc-300 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reset
               </button>
@@ -984,9 +977,9 @@ export const MobileApp: React.FC = () => {
           </div>
         </div>
 
-        {/* Collapsible Activity Notifications Drawer */}
+        {/* Collapsible Activity Drawer */}
         {showNotifications && (
-          <div className="mt-2 p-3 rounded-2xl bg-[#10141f] border border-white/[0.12] shadow-2xl space-y-2.5">
+          <div className="prism-mobile-enter mt-2 p-3 rounded-[20px] bg-[#111114] border border-white/[0.1] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] font-bold text-white flex items-center gap-1.5">
                 <Bell size={13} style={{ color: 'var(--accent)' }} />
@@ -1075,7 +1068,7 @@ export const MobileApp: React.FC = () => {
               filteredClips.map((clip) => (
                 <div
                   key={clip.id}
-                  className="p-3 rounded-2xl bg-[#10141f] border border-white/[0.09] flex items-center justify-between gap-2.5"
+                  className="p-3 rounded-2xl bg-[#111114] border border-white/[0.08] flex items-center justify-between gap-2.5"
                 >
                   <button
                     type="button"
@@ -1205,27 +1198,24 @@ export const MobileApp: React.FC = () => {
                     />
                   )}
 
-                  {/* Crisp Dark Card Surface (Zero heavy per-card backdrop-blur on mobile grids) */}
+                  {/* Crisp Obsidian Card Surface */}
                   <div
                     style={
                       isPlaying
                         ? {
                             borderColor: activeAccent,
-                            boxShadow: `0 0 18px ${activeAccent}45, 0 8px 20px rgba(0, 0, 0, 0.55)`,
+                            boxShadow: `0 0 0 1px ${activeAccent}45`,
                           }
                         : undefined
                     }
-                    className={`relative flex-1 flex flex-col p-1.5 sm:p-2 rounded-2xl transition-all duration-200 overflow-hidden ${
+                    className={`relative flex-1 flex flex-col p-1.5 sm:p-2 rounded-[20px] transition-all duration-200 overflow-hidden border ${
                       isPlaying
-                        ? 'bg-[#102030] border-2'
-                        : 'bg-[#0e1219] border border-white/[0.1] shadow-[0_4px_14px_rgba(0,0,0,0.35)]'
+                        ? 'bg-[#1a1a22]'
+                        : 'bg-[#111114] border-white/[0.07]'
                     }`}
                   >
-                    {/* Subtle Top Specular Sheen */}
-                    <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] to-transparent pointer-events-none" />
-
-                    {/* Inner Framed Artwork Area (Vivid Full Color, Zero Dimming) */}
-                    <div className="relative z-10 flex-1 w-full rounded-xl bg-black/50 border border-white/[0.1] overflow-hidden flex items-center justify-center shadow-md">
+                    {/* Inner Framed Artwork or Waveform Area */}
+                    <div className="relative z-10 flex-1 w-full rounded-[14px] bg-[#09090c] border border-white/[0.06] overflow-hidden flex items-center justify-center">
                       {hasThumbnail ? (
                         <img
                           src={sound.thumbnail}
@@ -1234,25 +1224,63 @@ export const MobileApp: React.FC = () => {
                           className="w-full h-full object-cover opacity-100 pointer-events-none"
                           loading="lazy"
                         />
-                      ) : isClip ? (
-                        <Clapperboard size={24} style={{ color: 'var(--accent)' }} className="opacity-85" />
                       ) : (
-                        <Music size={24} style={{ color: 'var(--accent)' }} className="opacity-85" />
+                        <svg
+                          viewBox="0 0 120 90"
+                          preserveAspectRatio="none"
+                          className="w-full h-full block pointer-events-none"
+                          aria-hidden="true"
+                        >
+                          {getPlaceholderPeaks(sound.id, 12).map((amp, i) => {
+                            const padX = 14;
+                            const step = (120 - padX * 2) / 12;
+                            const barW = 3.2;
+                            const halfH = Math.max(3, amp * 26);
+                            const x = padX + i * step + (step - barW) / 2;
+                            return (
+                              <rect
+                                key={i}
+                                x={x}
+                                y={45 - halfH}
+                                width={barW}
+                                height={halfH * 2}
+                                rx={1.6}
+                                fill="#ffffff"
+                                fillOpacity={isPlaying ? 0.9 : Number((0.26 + amp * 0.4).toFixed(2))}
+                                style={
+                                  isPlaying
+                                    ? {
+                                        animationDelay: `${(i % 5) * 90}ms`,
+                                        animationDuration: `${520 + (i % 3) * 100}ms`,
+                                      }
+                                    : undefined
+                                }
+                                className={isPlaying ? 'prism-wave-bar-live' : ''}
+                              />
+                            );
+                          })}
+                        </svg>
                       )}
 
-                      {/* Duration badge (subtle bottom-right inside artwork) */}
+                      {!hasThumbnail && (
+                        <span className="absolute bottom-1 left-1 w-4.5 h-4.5 rounded-[20px] bg-black/75 border border-white/[0.1] flex items-center justify-center text-zinc-300 pointer-events-none z-10">
+                          {isClip ? <Scissors size={9} /> : <Music size={9} />}
+                        </span>
+                      )}
+
+                      {/* Duration badge */}
                       {typeof sound.duration === 'number' && sound.duration > 0 && (
-                        <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/75 text-[9px] font-mono-tabular font-semibold text-slate-200 pointer-events-none z-10">
+                        <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-[20px] bg-black/80 border border-white/[0.1] text-[9px] font-mono-tabular font-medium text-zinc-100 pointer-events-none z-10">
                           {formatDuration(sound.duration)}
                         </span>
                       )}
 
-                      {/* Player Color + Initials Circle Badge (Visible whenever played) */}
+                      {/* Player Color + Initials Circle Badge */}
                       {isPlaying && playingActor && (
                         <div
                           style={{ backgroundColor: playingActor.color }}
                           title={`Playing: ${playingActor.actorName}`}
-                          className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full border-2 border-[#07090e] shadow-lg flex items-center justify-center text-[9.5px] font-black text-slate-950 tracking-tight z-30 pointer-events-none"
+                          className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full border-2 border-[#060608] flex items-center justify-center text-[9.5px] font-black text-[#060608] tracking-tight z-30 pointer-events-none"
                         >
                           {playingActor.initials}
                         </div>
@@ -1263,7 +1291,7 @@ export const MobileApp: React.FC = () => {
                         <div className="absolute inset-0 bg-black/30 flex items-center justify-center z-20 pointer-events-none">
                           <div
                             style={{ borderColor: activeAccent, color: activeAccent }}
-                            className="w-8 h-8 rounded-full bg-black/80 border-2 flex items-center justify-center shadow-md"
+                            className="w-8 h-8 rounded-[20px] bg-black/80 border flex items-center justify-center"
                           >
                             {isPaused ? (
                               <Pause size={12} fill="currentColor" />
@@ -1287,9 +1315,9 @@ export const MobileApp: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Live playback progress strip at bottom of artwork frame */}
+                      {/* Live playback progress strip */}
                       {isPlaying && (
-                        <div className="absolute bottom-0 left-0 right-0 h-[3.5px] bg-black/60 z-20">
+                        <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-black/60 z-20">
                           <div
                             className="h-full transition-all duration-100"
                             style={{
@@ -1301,10 +1329,10 @@ export const MobileApp: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Clear 2-Line Title + Slim Inline Options Trigger Below Artwork */}
-                    <div className="relative z-10 mt-1.5 px-0.5 h-7 flex items-start justify-between gap-0.5 shrink-0">
-                      <h4 className="text-[11px] leading-[1.25] font-semibold text-slate-100 line-clamp-2 flex-1 min-w-0">
-                        {sound.title}
+                    {/* Concise Title + Options Trigger */}
+                    <div className="relative z-10 mt-1.5 px-1 h-7 flex items-start justify-between gap-0.5 shrink-0">
+                      <h4 className="text-[11px] leading-[1.25] font-medium text-zinc-100 line-clamp-2 flex-1 min-w-0">
+                        {formatSoundDisplayTitle(sound)}
                       </h4>
                       {(permissions.canEditSounds || permissions.canDeleteSounds) && (
                         <button
@@ -1315,7 +1343,7 @@ export const MobileApp: React.FC = () => {
                             setEditingSoundId(sound.id);
                           }}
                           aria-label={`Options for ${sound.title}`}
-                          className="w-4 h-5 -mr-0.5 rounded text-slate-400 hover:text-white active:bg-white/[0.1] flex items-center justify-center shrink-0 cursor-pointer"
+                          className="w-4 h-5 -mr-0.5 rounded text-zinc-400 hover:text-white active:bg-white/[0.1] flex items-center justify-center shrink-0 cursor-pointer"
                         >
                           <MoreVertical size={11} />
                         </button>
@@ -1361,9 +1389,9 @@ export const MobileApp: React.FC = () => {
         )
       )}
 
-      {/* Compact Single-Row Action & Volume Dock (+ Optional Slim Now-Playing Strip Above) */}
+      {/* Compact Single-Row Obsidian Dock */}
       {showBottomDock && (
-        <footer className="fixed bottom-0 left-0 right-0 z-30 bg-[#0b0e16]/95 border-t border-white/[0.1] pl-[max(1rem,calc(env(safe-area-inset-left)+0.75rem))] pr-[max(1rem,calc(env(safe-area-inset-right)+0.75rem))] pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-2">
+        <footer className="fixed bottom-0 left-0 right-0 z-30 bg-[#09090b]/95 border-t border-white/[0.08] pl-[max(1rem,calc(env(safe-area-inset-left)+0.75rem))] pr-[max(1rem,calc(env(safe-area-inset-right)+0.75rem))] pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-2">
           {/* Interactive Playback Progress Bar along top edge */}
           {nowPlayingSound && (
             permissions.canStopAll ? (
@@ -1572,7 +1600,7 @@ export const MobileApp: React.FC = () => {
           onClick={() => setPlayingClip(null)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl bg-[#10141f] border border-white/[0.14] overflow-hidden"
+            className="w-full max-w-lg rounded-[20px] bg-[#0d0d10] border border-white/[0.12] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-3">

@@ -86,7 +86,17 @@ const WaveformThumbnail: React.FC<{
               rx={2}
               fill="#ffffff"
               fillOpacity={Number(opacity.toFixed(2))}
-              className="transition-[fill-opacity] duration-200 ease-out"
+              style={
+                isPlaying
+                  ? {
+                      animationDelay: `${(i % 6) * 85}ms`,
+                      animationDuration: `${520 + (i % 4) * 90}ms`,
+                    }
+                  : undefined
+              }
+              className={`transition-[fill-opacity] duration-200 ease-out ${
+                isPlaying ? 'prism-wave-bar-live' : ''
+              }`}
             />
           );
         })}
@@ -127,11 +137,11 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
               }
             : undefined
         }
-        className={`frosted-card relative flex flex-col p-2 rounded-[20px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] overflow-hidden ${
-          isSelected
+        className={`frosted-card relative flex flex-col p-2 rounded-[20px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] active:scale-[0.98] overflow-hidden ${
+          isPlaying
+            ? 'bg-[#16161b] border-white/[0.32] prism-playing-card'
+            : isSelected
             ? 'bg-[#1a1a20]'
-            : isPlaying
-            ? 'bg-[#16161b] border-white/[0.24]'
             : 'bg-[#111114] hover:bg-[#16161b] border-white/[0.065] hover:border-white/[0.14]'
         }`}
       >
@@ -165,7 +175,7 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
                 onPlay();
               }}
               aria-label={isPlaying ? 'Stop' : 'Play'}
-              className={`group/playbtn w-8.5 h-8.5 rounded-[20px] bg-black/80 hover:bg-black/95 border border-white/[0.18] text-white flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`group/playbtn w-8.5 h-8.5 rounded-[20px] bg-black/80 hover:bg-black/95 border border-white/[0.18] text-white flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-90 ${
                 isPlaying ? 'scale-100' : 'scale-90 group-hover:scale-100'
               }`}
             >

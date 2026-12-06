@@ -112,7 +112,7 @@ export const AddSoundSheet: React.FC<AddSoundSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg h-[86dvh] flex flex-col rounded-t-3xl bg-[#10141f] border-t border-x border-white/[0.14] shadow-2xl overflow-hidden"
+        className="w-full max-w-lg h-[86dvh] flex flex-col rounded-t-3xl bg-[#0d0d10] border-t border-x border-white/[0.14] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -172,7 +172,7 @@ export const AddSoundSheet: React.FC<AddSoundSheetProps> = ({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search YouTube or paste URL..."
-                  className="w-full h-11 pl-10 pr-3 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[13.5px] text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                  className="w-full h-11 pl-10 pr-3 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[13.5px] text-white placeholder-slate-500 focus:outline-none focus:border-white/[0.25]"
                 />
               </div>
               <button
@@ -201,7 +201,7 @@ export const AddSoundSheet: React.FC<AddSoundSheetProps> = ({
 
               {searching && results.length === 0 ? (
                 <div className="py-12 flex flex-col items-center gap-2 text-slate-400 text-[13px]">
-                  <Loader2 size={22} className="animate-spin text-sky-400" />
+                  <Loader2 size={22} className="animate-spin text-white" />
                   <span>Fetching YouTube results via PC...</span>
                 </div>
               ) : (
@@ -289,7 +289,7 @@ export const AddSoundSheet: React.FC<AddSoundSheetProps> = ({
               onClick={() => fileInputRef.current?.click()}
               className="w-full py-10 px-4 rounded-2xl border border-dashed border-white/[0.18] bg-white/[0.03] active:bg-white/[0.07] flex flex-col items-center gap-2.5 cursor-pointer"
             >
-              <div className="w-12 h-12 rounded-2xl bg-white/[0.06] flex items-center justify-center text-sky-400">
+              <div className="w-12 h-12 rounded-2xl bg-white/[0.06] flex items-center justify-center text-white">
                 <Upload size={22} />
               </div>
               <div className="text-center">
@@ -313,7 +313,7 @@ export const AddSoundSheet: React.FC<AddSoundSheetProps> = ({
                     value={uploadTitle}
                     onChange={(e) => setUploadTitle(e.target.value)}
                     placeholder="Sound name"
-                    className="w-full h-11 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[14px] text-white focus:outline-none focus:border-sky-400"
+                    className="w-full h-11 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[14px] text-white focus:outline-none focus:border-white/[0.25]"
                   />
                 </div>
 

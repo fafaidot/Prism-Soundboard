@@ -208,15 +208,15 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           type="button"
           onClick={onStopAll}
           aria-label={`Stop all (${panicHotkey})`}
-          className={`w-9 h-9 rounded-[20px] flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] border ${
+          className={`w-9 h-9 rounded-[20px] flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-90 border ${
             isStopAllActive
-              ? 'bg-[#c42b1c] border-[#c42b1c] text-white'
+              ? 'bg-[#c42b1c] border-[#c42b1c] text-white scale-105'
               : hasActiveSounds
               ? 'bg-[#16161b] hover:bg-rose-500/15 border-white/[0.14] hover:border-rose-500/40 text-white hover:text-rose-300'
               : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-400 hover:text-white'
           }`}
         >
-          <Square size={12} className="fill-current" />
+          <Square size={12} className="fill-current transition-transform duration-150" />
         </button>
 
         <button
@@ -224,13 +224,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           onClick={onToggleHearMyself}
           aria-label="Mic monitor"
           aria-pressed={hearMyself}
-          className={`w-9 h-9 rounded-[20px] flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] border ${
+          className={`group w-9 h-9 rounded-[20px] flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-90 border ${
             hearMyself
               ? 'bg-[#1c1c22] border-white/[0.22] text-white'
               : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-400 hover:text-white'
           }`}
         >
-          <Headphones size={14} />
+          <Headphones size={14} className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110" />
         </button>
 
         <div className="relative flex items-center">
@@ -239,9 +239,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               type="button"
               onClick={() => onStartRecord && onStartRecord()}
               aria-label={isVideoTab ? `Save ${recordDuration}s video (${recordHotkey})` : `Clip ${recordDuration}s (${recordHotkey})`}
-              className="flex items-center gap-1.5 px-3 h-full text-zinc-300 hover:text-white hover:bg-[#16161b] transition-colors duration-150 text-[12px] font-medium"
+              className="group flex items-center gap-1.5 px-3 h-full text-zinc-300 hover:text-white hover:bg-[#16161b] active:scale-[0.96] transition-all duration-150 text-[12px] font-medium"
             >
-              {isVideoTab ? <Video size={13} className="text-zinc-400" /> : <Scissors size={13} className="text-zinc-400" />}
+              {isVideoTab ? (
+                <Video size={13} className="text-zinc-400 transition-transform duration-200 group-hover:scale-110" />
+              ) : (
+                <Scissors size={13} className="text-zinc-400 transition-transform duration-200 group-hover:-rotate-12" />
+              )}
               <span className="tabular-nums">{isVideoTab ? `Video ${recordDuration}s` : `Clip ${recordDuration}s`}</span>
             </button>
             <button
@@ -286,9 +290,9 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         <button
           type="button"
           onClick={onOpenYouTubeSearch}
-          className="h-9 px-3.5 rounded-[20px] bg-accent text-accent-contrast font-semibold text-[12px] hover:opacity-90 active:opacity-80 flex items-center gap-1.5 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="group h-9 px-3.5 rounded-[20px] bg-accent text-accent-contrast font-semibold text-[12px] hover:opacity-92 active:scale-[0.96] flex items-center gap-1.5 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
         >
-          <Plus size={14} strokeWidth={2.25} />
+          <Plus size={14} strokeWidth={2.25} className="transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-90" />
           <span>Add sound</span>
         </button>
 
@@ -296,9 +300,9 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           type="button"
           onClick={onOpenSettings}
           aria-label="Settings"
-          className="w-9 h-9 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="group w-9 h-9 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-90"
         >
-          <Settings size={15} />
+          <Settings size={15} className="transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-45" />
         </button>
       </div>
     </div>

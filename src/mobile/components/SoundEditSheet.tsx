@@ -107,11 +107,11 @@ export const SoundEditSheet: React.FC<SoundEditSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl bg-[#10141f] border-t border-x sm:border border-white/[0.14] shadow-2xl px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl bg-[#0d0d10] border-t border-x sm:border border-white/[0.14] shadow-2xl px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header: Handle + Thumbnail + Full Title + Close */}
-        <div className="sticky top-0 z-20 -mx-4 px-4 pt-2.5 pb-3 bg-[#10141f]/98 border-b border-white/[0.08] space-y-2.5">
+        <div className="sticky top-0 z-20 -mx-4 px-4 pt-2.5 pb-3 bg-[#0d0d10]/98 border-b border-white/[0.08] space-y-2.5">
           <div className="w-10 h-1 rounded-full bg-white/20 mx-auto sm:hidden" />
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -122,7 +122,7 @@ export const SoundEditSheet: React.FC<SoundEditSheetProps> = ({
                   className="w-11 h-11 rounded-xl object-cover border border-white/10 shrink-0"
                 />
               ) : (
-                <div className="w-11 h-11 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-sky-400 shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-zinc-200 shrink-0">
                   <Music size={18} />
                 </div>
               )}
@@ -215,7 +215,7 @@ export const SoundEditSheet: React.FC<SoundEditSheetProps> = ({
                   onChange={(e) => setTitle(e.target.value)}
                   onBlur={commitTitle}
                   onKeyDown={(e) => e.key === 'Enter' && commitTitle()}
-                  className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[16px] sm:text-[14px] text-white focus:outline-none focus:border-sky-400"
+                  className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[16px] sm:text-[14px] text-white focus:outline-none focus:border-white/[0.25]"
                 />
                 {title.trim() && title.trim() !== sound.title && (
                   <button

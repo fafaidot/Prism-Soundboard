@@ -149,40 +149,45 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
           type="button"
           onClick={onOpenTrimmer}
           aria-label="Trim"
-          className="h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-colors"
+          className="group h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-all duration-150 active:scale-90"
         >
-          <Scissors size={14} />
+          <Scissors size={14} className="transition-transform duration-200 group-hover:-rotate-12" />
         </button>
 
         <button
           type="button"
           onClick={onDuplicateSound}
           aria-label="Duplicate"
-          className="h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-colors"
+          className="group h-8 rounded-[20px] bg-[#111114] hover:bg-[#18181d] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition-all duration-150 active:scale-90"
         >
-          <Copy size={14} />
+          <Copy size={14} className="transition-transform duration-200 group-hover:scale-110" />
         </button>
 
         <button
           type="button"
           onClick={() => onUpdateSound({ ...sound, isFavorite: !sound.isFavorite })}
           aria-label={sound.isFavorite ? 'Unfavorite' : 'Favorite'}
-          className={`h-8 rounded-[20px] border flex items-center justify-center transition-colors ${
+          className={`group h-8 rounded-[20px] border flex items-center justify-center transition-all duration-150 active:scale-90 ${
             sound.isFavorite
               ? 'bg-amber-500/15 border-amber-500/35 text-amber-400'
               : 'bg-[#111114] hover:bg-[#18181d] border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-white'
           }`}
         >
-          <Star size={14} className={sound.isFavorite ? 'fill-amber-400' : ''} />
+          <Star
+            size={14}
+            className={`transition-transform duration-200 ${
+              sound.isFavorite ? 'fill-amber-400 prism-star-active' : 'group-hover:scale-110'
+            }`}
+          />
         </button>
 
         <button
           type="button"
           onClick={onDeleteSound}
           aria-label="Delete"
-          className="h-8 rounded-[20px] bg-[#111114] hover:bg-rose-500/15 border border-white/[0.07] hover:border-rose-500/35 text-zinc-400 hover:text-rose-400 flex items-center justify-center transition-colors"
+          className="group h-8 rounded-[20px] bg-[#111114] hover:bg-rose-500/15 border border-white/[0.07] hover:border-rose-500/35 text-zinc-400 hover:text-rose-400 flex items-center justify-center transition-all duration-150 active:scale-90"
         >
-          <Trash2 size={14} />
+          <Trash2 size={14} className="transition-transform duration-200 group-hover:scale-110" />
         </button>
       </div>
 
@@ -364,7 +369,7 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
               role="switch"
               aria-checked={isChecked}
               onClick={() => handleOptionToggle(key)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-[20px] bg-[#101014] hover:bg-[#16161b] border border-white/[0.065] hover:border-white/[0.12] transition-colors duration-200 text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-[20px] bg-[#101014] hover:bg-[#16161b] border border-white/[0.065] hover:border-white/[0.12] active:scale-[0.985] transition-all duration-150 text-left"
             >
               <span className="text-[12px] text-zinc-200 font-normal">{label}</span>
               <span
