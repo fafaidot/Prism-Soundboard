@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import https from 'https';
+import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -13,6 +14,51 @@ const owner = 'fafaidot';
 const repo = 'Prism-Soundboard';
 
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+
+function resolveReleaseNotes() {
+  const args = process.argv.slice(2);
+  const notesFileIdx = args.indexOf('--notes-file');
+  if (notesFileIdx !== -1 && args[notesFileIdx + 1]) {
+    const filePath = path.resolve(args[notesFileIdx + 1]);
+    if (fs.existsSync(filePath)) {
+      const text = fs.readFileSync(filePath, 'utf8').trim();
+      if (text) return text;
+    }
+  }
+
+  const notesIdx = args.indexOf('--notes');
+  if (notesIdx !== -1 && args[notesIdx + 1]) {
+    const text = args[notesIdx + 1].trim();
+    if (text) return text;
+  }
+
+  if (process.env.RELEASE_NOTES && process.env.RELEASE_NOTES.trim()) {
+    return process.env.RELEASE_NOTES.trim();
+  }
+
+  const defaultNotesFile = path.join(rootDir, 'RELEASE_NOTES.md');
+  if (fs.existsSync(defaultNotesFile)) {
+    const text = fs.readFileSync(defaultNotesFile, 'utf8').trim();
+    if (text) return text;
+  }
+
+  // Fallback: generate patch notes from git commits since previous tag
+  try {
+    const tagsRaw = execSync('git tag --sort=-v:refname', { cwd: rootDir, encoding: 'utf8' }).trim();
+    const tags = tagsRaw.split(/\r?\n/).filter(Boolean);
+    const prevTag = tags.find((t) => t !== version);
+    const range = prevTag ? `${prevTag}..${version}` : 'HEAD~10..HEAD';
+    const log = execSync(`git log ${range} --no-merges --pretty=format:"- %s"`, {
+      cwd: rootDir,
+      encoding: 'utf8',
+    }).trim();
+    if (log) {
+      return `### What's Changed\n\n${log}`;
+    }
+  } catch (_) {}
+
+  return `### PRISM ${version}\n\n- Production release build and stability improvements.`;
+}
 
 async function request(url, options, postData) {
   return new Promise((resolve, reject) => {
@@ -91,6 +137,7 @@ async function run() {
     return;
   }
 
+  const releaseNotes = resolveReleaseNotes();
   console.log(`Creating GitHub Release ${version} for ${owner}/${repo}...`);
   const createRes = await request(
     `https://api.github.com/repos/${owner}/${repo}/releases`,
@@ -107,11 +154,7 @@ async function run() {
       tag_name: version,
       target_commitish: 'main',
       name: `PRISM ${version}`,
-      body: `- Redesigned the main app, in-game overlay, and Prism Deck mobile remote with a unified obsidian dark palette and 20px rounded surfaces.
-- Upgraded top navigation with circular-badge underline tabs, grouped filter pills, native 36px Windows title bar controls, and cleaner 18-bar waveforms.
-- Added smooth animations across actions, including live animated playing waveforms, gliding playback mode indicators, and button press feedback.
-- Rebuilt the Prism Deck desktop modal into four clean tabs (Access, Permissions, Devices, Activity) and fixed QR code contrast.
-- Cleaned up repository files and updated the GitHub README with new screenshots, Prism Deck details, and hotkey tables.`,
+      body: releaseNotes,
       draft: false,
       prerelease: false,
     }

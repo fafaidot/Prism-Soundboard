@@ -59,8 +59,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showSaveMenu, setShowSaveMenu] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [showOverlayChrome, setShowOverlayChrome] = useState(true);
-  const hideTimerRef = useRef<any>(null);
 
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(clip.duration || 15);
@@ -98,16 +96,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const isTrimmed = duration > 0 && (trimStart > 0.05 || trimEnd < duration - 0.05);
 
-  const handlePointerActivity = () => {
-    setShowOverlayChrome(true);
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    if (isPlaying) {
-      hideTimerRef.current = setTimeout(() => {
-        setShowOverlayChrome(false);
-      }, 2200);
-    }
-  };
-
   const seekTo = useCallback(
     (t: number) => {
       const clamped = Math.max(0, Math.min(duration || 0, t));
@@ -142,7 +130,6 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     } else {
       videoRef.current.pause();
       setIsPlaying(false);
-      setShowOverlayChrome(true);
     }
   }, [trimStart, trimEnd]);
 
@@ -282,9 +269,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      onMouseMove={handlePointerActivity}
       className={`fixed inset-0 z-[100] flex items-center justify-center select-none ${
-        isFullscreen ? 'p-0 bg-black' : 'p-5 bg-black/75 backdrop-blur-md'
+        isFullscreen ? 'p-0 bg-black' : 'p-5 bg-black/80'
       }`}
     >
       <div
@@ -293,82 +279,18 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           setShowSpeedMenu(false);
           setShowSaveMenu(false);
         }}
-        style={
-          isFullscreen
-            ? undefined
-            : {
-                backgroundColor: 'var(--theme-bg-surface, #0e1219)',
-                borderColor: 'var(--theme-border, rgba(255,255,255,0.1))',
-              }
-        }
-        className={`relative flex flex-col shadow-2xl overflow-hidden ${
+        className={`relative flex flex-col overflow-hidden ${
           isFullscreen
             ? 'w-screen h-screen rounded-none border-none bg-black'
-            : 'w-[min(92vw,1680px)] rounded-2xl border max-h-[92vh]'
+            : 'w-[min(92vw,1680px)] rounded-[20px] bg-[#0d0d10] border border-white/[0.1] max-h-[92vh]'
         }`}
       >
-        {/* Edge-to-Edge Video Canvas (with subtle floating top title & close on hover) */}
+        {/* Edge-to-Edge Video Canvas — Clean, Zero Top Overlays */}
         <div
           onClick={togglePlayPause}
           onDoubleClick={toggleFullscreen}
-          className="relative bg-black flex-1 min-h-[380px] flex items-center justify-center cursor-pointer overflow-hidden"
+          className="relative bg-black flex-1 min-h-[380px] flex items-center justify-center overflow-hidden"
         >
-          {/* Floating Minimal Top Bar (fades out cleanly during playback) */}
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-200 ${
-              showOverlayChrome || !isPlaying || isEditingTitle
-                ? 'opacity-100 pointer-events-auto'
-                : 'opacity-0 pointer-events-none'
-            }`}
-          >
-            {isEditingTitle ? (
-              <input
-                type="text"
-                value={titleDraft}
-                autoFocus
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={commitTitle}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitTitle();
-                  if (e.key === 'Escape') {
-                    setIsEditingTitle(false);
-                    setTitleDraft(clip.title);
-                  }
-                }}
-                className="bg-black/80 border border-white/25 rounded-lg px-2.5 py-1 text-[13px] font-medium text-white outline-none w-64"
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={() => onRename && setIsEditingTitle(true)}
-                title={onRename ? 'Click to rename' : clip.title}
-                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/75 backdrop-blur-md border border-white/[0.08] text-[12.5px] font-medium text-white/90 hover:text-white truncate max-w-sm transition-colors cursor-pointer"
-              >
-                {clip.title}
-              </button>
-            )}
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
-                className="w-8 h-8 rounded-lg bg-black/50 hover:bg-black/80 backdrop-blur-md border border-white/[0.08] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                title="Close (Esc)"
-                className="w-8 h-8 rounded-lg bg-black/50 hover:bg-black/80 backdrop-blur-md border border-white/[0.08] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X size={15} />
-              </button>
-            </div>
-          </div>
-
           <video
             ref={videoRef}
             src={`file:///${clip.filePath.replace(/\\/g, '/')}`}
@@ -673,22 +595,70 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                     await onDelete();
                     onClose();
                   }}
-                  title="Delete clip"
-                  className="w-8 h-8 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer"
+                  aria-label="Delete clip"
+                  className="w-8 h-8 rounded-[20px] bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 hover:text-rose-300 flex items-center justify-center active:scale-90 transition-all"
                 >
                   <Trash2 size={14} />
                 </button>
               )}
+
+              <div className="w-px h-5 bg-white/[0.09] mx-0.5" />
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                className="w-8 h-8 rounded-[20px] bg-[#16161b] hover:bg-[#1f1f27] border border-white/[0.09] text-zinc-300 hover:text-white flex items-center justify-center active:scale-90 transition-all"
+              >
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="w-8 h-8 rounded-[20px] bg-[#16161b] hover:bg-[#c42b1c] border border-white/[0.09] hover:border-[#c42b1c] text-zinc-300 hover:text-white flex items-center justify-center active:scale-90 transition-all"
+              >
+                <X size={15} />
+              </button>
             </div>
           </div>
 
-          {/* Subtle Helper Caption */}
-          <div className="flex items-center justify-between text-[11px] text-white/40">
-            <span>
-              {isTrimmed
-                ? `Selection: ${formatTimePrecise(trimStart)} – ${formatTimePrecise(trimEnd)} (${(trimEnd - trimStart).toFixed(1)}s)`
-                : 'Drag the ends of the timeline to trim'}
-            </span>
+          {/* Bottom Title + Trim Status Row */}
+          <div className="flex items-center justify-between gap-3 text-[11.5px] text-zinc-400">
+            <div className="flex items-center gap-3 min-w-0">
+              {isEditingTitle ? (
+                <input
+                  type="text"
+                  value={titleDraft}
+                  autoFocus
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={commitTitle}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitTitle();
+                    if (e.key === 'Escape') {
+                      setIsEditingTitle(false);
+                      setTitleDraft(clip.title);
+                    }
+                  }}
+                  className="bg-[#09090c] border border-white/[0.22] rounded-[20px] px-3 py-0.5 text-[12px] font-medium text-white outline-none w-56"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onRename && setIsEditingTitle(true)}
+                  className="text-[12px] font-medium text-zinc-200 hover:text-white truncate max-w-xs transition-colors"
+                >
+                  {clip.title}
+                </button>
+              )}
+              {isTrimmed && (
+                <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                  {formatTimePrecise(trimStart)} – {formatTimePrecise(trimEnd)} ({(trimEnd - trimStart).toFixed(1)}s)
+                </span>
+              )}
+            </div>
+
             {isTrimmed && (
               <button
                 type="button"
@@ -696,7 +666,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                   setTrimStart(0);
                   setTrimEnd(duration);
                 }}
-                className="text-white/55 hover:text-white transition-colors cursor-pointer"
+                className="text-zinc-300 hover:text-white transition-colors"
               >
                 Reset trim
               </button>
