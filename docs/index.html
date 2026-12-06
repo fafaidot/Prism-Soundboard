@@ -574,14 +574,14 @@
     <a class="brand" href="#">
       <img class="ico" src="./assets/prism-icon.png" alt="PRISM icon" />
       <span class="wordmark">PRISM</span>
-      <span class="ver">v1.7.1</span>
+      <span class="ver" data-version-text>v1.7.3</span>
     </a>
     <div class="nav-links">
       <a href="#preview">Deck</a>
       <a href="#features">Features</a>
       <a href="#tour">Tour</a>
       <a href="https://github.com/fafaidot/Prism-Soundboard" target="_blank" rel="noopener">GitHub</a>
-      <a class="nav-cta" href="https://github.com/fafaidot/Prism-Soundboard/releases/latest">Download</a>
+      <a class="nav-cta" data-download-setup href="https://github.com/fafaidot/Prism-Soundboard/releases/download/v1.7.3/Prism.Soundboard.Setup.1.7.3.exe" download>Download</a>
     </div>
   </nav>
 
@@ -590,16 +590,16 @@
     <section class="hero">
       <div class="pill-badge reveal in">
         <span class="dot"></span>
-        <span>v1.7.1 &middot; Built for Windows 10 &amp; 11</span>
+        <span><span data-version-text>v1.7.3</span> &middot; Built for Windows 10 &amp; 11</span>
       </div>
       <h1 class="reveal in delay-1">Soundboard, replay clipping, and remote control in one app.</h1>
       <p class="lead reveal in delay-2">
         Trigger sounds inside any full-screen game with global hotkeys, clip the last few seconds of voice chat, save GPU-encoded video replays, and let friends trigger your board from a link.
       </p>
       <div class="cta-row reveal in delay-3">
-        <a class="btn btn-primary" href="https://github.com/fafaidot/Prism-Soundboard/releases/latest">
+        <a class="btn btn-primary" data-download-setup href="https://github.com/fafaidot/Prism-Soundboard/releases/download/v1.7.3/Prism.Soundboard.Setup.1.7.3.exe" download>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download v1.7.1
+          Download <span data-version-text>v1.7.3</span>
         </a>
         <a class="btn btn-ghost" href="https://github.com/fafaidot/Prism-Soundboard" target="_blank" rel="noopener">
           View on GitHub
@@ -980,14 +980,14 @@
         <h2>Ready to upgrade your soundboard?</h2>
         <p>Install in seconds with built-in VB-CABLE setup for Discord and games. Free, portable option included.</p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/fafaidot/Prism-Soundboard/releases/latest">
+          <a class="btn btn-primary" data-download-setup href="https://github.com/fafaidot/Prism-Soundboard/releases/download/v1.7.3/Prism.Soundboard.Setup.1.7.3.exe" download>
             Download Prism Soundboard
           </a>
           <a class="btn btn-ghost" href="https://github.com/fafaidot/Prism-Soundboard/releases" target="_blank" rel="noopener">
             Release Notes
           </a>
         </div>
-        <div class="meta-note">Windows 10 / 11 (x64) &middot; v1.7.1 &middot; Installer &amp; Portable</div>
+        <div class="meta-note">Windows 10 / 11 (x64) &middot; <span data-version-text>v1.7.3</span> &middot; Installer &amp; Portable</div>
       </div>
     </section>
   </main>
@@ -1184,6 +1184,28 @@
         }, 160);
       });
     });
+    // 6. Auto-sync latest GitHub Release direct Setup.exe download URL
+    fetch('https://api.github.com/repos/fafaidot/Prism-Soundboard/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' }
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((rel) => {
+        if (!rel || !Array.isArray(rel.assets)) return;
+        const setupAsset =
+          rel.assets.find((a) => /setup.*\.exe$/i.test(a.name)) ||
+          rel.assets.find((a) => /\.exe$/i.test(a.name));
+        if (setupAsset && setupAsset.browser_download_url) {
+          document.querySelectorAll('[data-download-setup]').forEach((a) => {
+            a.href = setupAsset.browser_download_url;
+          });
+        }
+        if (rel.tag_name) {
+          document.querySelectorAll('[data-version-text]').forEach((el) => {
+            el.textContent = rel.tag_name;
+          });
+        }
+      })
+      .catch(() => {});
   </script>
 </body>
 </html>
