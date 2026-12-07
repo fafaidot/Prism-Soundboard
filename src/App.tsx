@@ -267,9 +267,10 @@ export const App: React.FC = () => {
         // In standalone overlay, only load settings and sounds for UI display; audio runs in main window
         if (isStandaloneOverlay) {
           try {
-            const [savedSettings, savedSounds] = await Promise.all([
+            const [savedSettings, savedSounds, savedClips] = await Promise.all([
               window.soundboardAPI.loadSettings(),
               window.soundboardAPI.loadSounds(),
+              window.soundboardAPI.loadVideoClips ? window.soundboardAPI.loadVideoClips() : Promise.resolve([]),
             ]);
             if (savedSettings) {
               const themeDef = getTheme(savedSettings.theme, savedSettings.accentColor);
@@ -285,6 +286,9 @@ export const App: React.FC = () => {
             }
             if (savedSounds && savedSounds.length > 0) {
               setSounds(savedSounds.filter((s) => s.audioData || s.audioPath));
+            }
+            if (Array.isArray(savedClips)) {
+              setVideoClips(savedClips);
             }
             isDataLoadedRef.current = true;
             // Request latest live playback status and active sounds from main window
@@ -961,7 +965,8 @@ export const App: React.FC = () => {
     window.soundboardAPI?.sendIpcCommand?.('sync-recording-clip', true);
 
     try {
-      const title = `Clipped (${duration}s) ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      const now = new Date();
+      const title = `Clip · ${now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
       let saved: { filePath: string; audioData: string; duration: number; title: string } | null = null;
 
       // Primary: Native WASAPI dual-stream ring buffer (100% mic + screen, zero WebRTC overhead)
@@ -1005,7 +1010,7 @@ export const App: React.FC = () => {
           thumbnail: '',
           duration: saved.duration,
           hotkey: '',
-          volume: 125,
+          volume: 100,
           reproductionMode: 'stop',
           reproductionOptions: {
             stopOtherSounds: false,
@@ -1356,6 +1361,12 @@ export const App: React.FC = () => {
           enableFrostedGlass={settings.enableFrostedGlass !== false}
           accentColor={currentTheme.accent}
           sounds={sounds}
+          videoClips={videoClips}
+          onVideoClipsChange={setVideoClips}
+          onSoundAdded={(newSound) => {
+            setSounds((prev) => [newSound, ...prev]);
+            setSelectedSoundId(newSound.id);
+          }}
           activeSoundIds={activeSoundIds}
           pausedSoundIds={pausedSoundIds}
           playbackProgressMap={playbackProgressMap}
@@ -2154,6 +2165,12 @@ export const App: React.FC = () => {
           isOpen={isOverlayOpen}
           enableFrostedGlass={settings.enableFrostedGlass !== false}
           sounds={sounds}
+          videoClips={videoClips}
+          onVideoClipsChange={setVideoClips}
+          onSoundAdded={(newSound) => {
+            setSounds((prev) => [newSound, ...prev]);
+            setSelectedSoundId(newSound.id);
+          }}
           activeSoundIds={activeSoundIds}
           pausedSoundIds={pausedSoundIds}
           playbackProgressMap={playbackProgressMap}

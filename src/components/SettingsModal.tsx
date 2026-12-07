@@ -24,6 +24,8 @@ import {
   Video,
   Trash2,
   Palette,
+  Gamepad2,
+  Plus,
 } from 'lucide-react';
 import { AudioSettings } from '../types';
 import { audioEngine } from '../services/audioEngine';
@@ -34,7 +36,7 @@ import { Slider } from './Slider';
 
 interface SettingsModalProps {
   isOpen: boolean;
-  initialTab?: 'devices' | 'voice' | 'hotkeys' | 'theme' | 'backup' | 'updates';
+  initialTab?: 'devices' | 'voice' | 'hotkeys' | 'games' | 'theme' | 'backup' | 'updates';
   settings: AudioSettings;
   onClose: () => void;
   onSaveSettings: (settings: AudioSettings, immediate?: boolean) => void;
@@ -105,7 +107,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [recordingOverlay, setRecordingOverlay] = useState(false);
   const [recordingRecordClip, setRecordingRecordClip] = useState(false);
   const [recordingVideoClip, setRecordingVideoClip] = useState(false);
-  const [activeTab, setActiveTab] = useState<'devices' | 'voice' | 'hotkeys' | 'theme' | 'backup' | 'updates'>('devices');
+  const [activeTab, setActiveTab] = useState<'devices' | 'voice' | 'hotkeys' | 'games' | 'theme' | 'backup' | 'updates'>('devices');
+  const [newAliasRaw, setNewAliasRaw] = useState('');
+  const [newAliasDisplay, setNewAliasDisplay] = useState('');
   const [micLevel, setMicLevel] = useState<number>(0);
   const [rawDb, setRawDb] = useState<number>(-100);
   const [isGateOpen, setIsGateOpen] = useState<boolean>(true);
@@ -450,7 +454,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e: any) {
       setUpdateResult({
         hasUpdate: false,
-        currentVersion: '1.7.3',
+        currentVersion: '1.7.4',
         error: e?.message || 'Failed to check updates.',
       });
     } finally {
@@ -507,7 +511,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <h2 className="text-[14px] font-black tracking-wide text-theme-primary flex items-center gap-1.5">
                   PRISM <span style={{ color: accent }}>SETTINGS</span>
                 </h2>
-                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.3</span>
+                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.4</span>
               </div>
             </div>
 
@@ -573,6 +577,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex-shrink-0"
                   />
                   <span>Global Hotkeys</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('games')}
+                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                    activeTab === 'games'
+                      ? 'bg-white/[0.08] text-white'
+                      : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <Gamepad2
+                    size={16}
+                    style={activeTab === 'games' ? { color: accent } : undefined}
+                    className="flex-shrink-0"
+                  />
+                  <span>Game Names</span>
                 </button>
               </div>
 
@@ -662,6 +683,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {activeTab === 'devices' && 'Audio Devices & Routing'}
                 {activeTab === 'voice' && 'Microphone & Noise Gate'}
                 {activeTab === 'hotkeys' && 'Global Shortcuts & Keybindings'}
+                {activeTab === 'games' && 'Game Name Aliases'}
                 {activeTab === 'theme' && 'Themes & Color Palette'}
                 {activeTab === 'backup' && 'Backup, Storage & Maintenance'}
                 {activeTab === 'updates' && 'Application Updates'}
@@ -670,6 +692,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {activeTab === 'devices' && 'Configure physical microphones, headsets, and virtual cables'}
                 {activeTab === 'voice' && 'Real-time VU meter, sensitivity threshold, and voice projection'}
                 {activeTab === 'hotkeys' && 'Set global hotkeys for instant replay, overlay HUD, and panic stop'}
+                {activeTab === 'games' && 'Rename detected process names (e.g. FortniteClient → Fortnite) while still detecting them'}
                 {activeTab === 'theme' && 'Personalize UI palettes, choose dark themes, and customize accent colors'}
                 {activeTab === 'backup' && 'Manage your sounds directory, export backups, and recycle bin'}
                 {activeTab === 'updates' && 'Check for updates and automatically install the latest release'}
@@ -1309,6 +1332,169 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
+            {/* TAB: GAME NAME ALIASES */}
+            {activeTab === 'games' && (() => {
+              const aliases = localSettings.gameAliases || {};
+              const detected = localSettings.detectedGames || [];
+              const combinedKeys: string[] = [];
+              const seenLower = new Set<string>();
+              for (const k of [...Object.keys(aliases), ...detected]) {
+                const clean = (k || '').trim();
+                if (!clean) continue;
+                const low = clean.toLowerCase();
+                if (!seenLower.has(low)) {
+                  seenLower.add(low);
+                  combinedKeys.push(clean);
+                }
+              }
+
+              const setAlias = (rawKey: string, displayVal: string) => {
+                const next = { ...(localSettings.gameAliases || {}) };
+                const existingKey = Object.keys(next).find((k) => k.toLowerCase() === rawKey.toLowerCase()) || rawKey;
+                if (displayVal.trim()) {
+                  next[existingKey] = displayVal;
+                } else {
+                  delete next[existingKey];
+                }
+                setLocalSettings((prev) => ({ ...prev, gameAliases: next }));
+              };
+
+              const removeAliasEntry = (rawKey: string) => {
+                const next = { ...(localSettings.gameAliases || {}) };
+                for (const k of Object.keys(next)) {
+                  if (k.toLowerCase() === rawKey.toLowerCase()) delete next[k];
+                }
+                const nextDetected = (localSettings.detectedGames || []).filter(
+                  (g) => g.toLowerCase() !== rawKey.toLowerCase()
+                );
+                setLocalSettings((prev) => ({
+                  ...prev,
+                  gameAliases: next,
+                  detectedGames: nextDetected,
+                }));
+              };
+
+              const handleAddAlias = () => {
+                const raw = newAliasRaw.trim();
+                const display = newAliasDisplay.trim();
+                if (!raw || !display) return;
+                setAlias(raw, display);
+                setNewAliasRaw('');
+                setNewAliasDisplay('');
+              };
+
+              return (
+                <div className="divide-y divide-white/[0.07] animate-in fade-in duration-100">
+                  {/* Add New Game Alias */}
+                  <div className="pb-5 space-y-3">
+                    <div>
+                      <h4 className="text-[13.5px] font-bold text-theme-primary">Add Custom Game Alias</h4>
+                      <p className="text-[11.5px] text-theme-muted mt-0.5">
+                        PRISM continues detecting the raw process or window name, and automatically labels new clips with your custom display name.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                      <input
+                        type="text"
+                        value={newAliasRaw}
+                        onChange={(e) => setNewAliasRaw(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleAddAlias()}
+                        placeholder="Detected name (e.g. FortniteClient)"
+                        className="flex-1 h-9 px-3 rounded-xl bg-white/[0.04] border border-white/[0.1] text-[12px] text-theme-primary placeholder-theme-muted focus:outline-none focus:border-white/[0.25]"
+                      />
+                      <span className="text-theme-muted text-[12px] text-center hidden sm:inline">→</span>
+                      <input
+                        type="text"
+                        value={newAliasDisplay}
+                        onChange={(e) => setNewAliasDisplay(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleAddAlias()}
+                        placeholder="Display name (e.g. Fortnite)"
+                        className="flex-1 h-9 px-3 rounded-xl bg-white/[0.04] border border-white/[0.1] text-[12px] text-theme-primary placeholder-theme-muted focus:outline-none focus:border-white/[0.25]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddAlias}
+                        disabled={!newAliasRaw.trim() || !newAliasDisplay.trim()}
+                        className="h-9 px-4 rounded-xl bg-accent text-accent-contrast font-semibold text-[12px] flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                      >
+                        <Plus size={14} />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Detected & Mapped Games List */}
+                  <div className="pt-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-[13.5px] font-bold text-theme-primary">Detected &amp; Mapped Games</h4>
+                      <span className="text-[11px] font-mono text-theme-muted">
+                        {combinedKeys.length} {combinedKeys.length === 1 ? 'entry' : 'entries'}
+                      </span>
+                    </div>
+
+                    {combinedKeys.length === 0 ? (
+                      <div className="p-6 rounded-2xl bg-white/[0.02] border border-white/[0.06] text-center space-y-1.5">
+                        <Gamepad2 size={20} className="mx-auto text-theme-muted" />
+                        <p className="text-[12.5px] font-medium text-theme-secondary">No games detected yet</p>
+                        <p className="text-[11px] text-theme-muted">
+                          Clip while in a game to auto-populate it here, or add a mapping above.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {combinedKeys.map((rawKey) => {
+                          const matchedAliasKey = Object.keys(aliases).find(
+                            (k) => k.toLowerCase() === rawKey.toLowerCase()
+                          );
+                          const currentVal = matchedAliasKey ? aliases[matchedAliasKey] : '';
+                          return (
+                            <div
+                              key={rawKey}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/[0.025] border border-white/[0.07]"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="text-[12px] font-mono text-theme-primary truncate" title={rawKey}>
+                                  {rawKey}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
+                                    currentVal.trim()
+                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
+                                      : 'bg-white/[0.05] text-theme-muted border border-white/[0.08]'
+                                  }`}
+                                >
+                                  {currentVal.trim() ? 'Aliased' : 'Auto'}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2 sm:w-64 shrink-0">
+                                <input
+                                  type="text"
+                                  value={currentVal}
+                                  onChange={(e) => setAlias(rawKey, e.target.value)}
+                                  placeholder={rawKey}
+                                  className="flex-1 h-8 px-2.5 rounded-lg bg-white/[0.04] border border-white/[0.1] text-[12px] text-theme-primary placeholder-theme-muted focus:outline-none focus:border-white/[0.25]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => removeAliasEntry(rawKey)}
+                                  title="Remove"
+                                  className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-rose-500/15 border border-white/[0.07] hover:border-rose-500/30 text-theme-muted hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* TAB: THEMES & COLOR PALETTES */}
             {activeTab === 'theme' && (
               <div className="divide-y divide-white/[0.07] animate-in fade-in duration-100">
@@ -1725,7 +1911,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <h4 className="text-[14px] font-bold text-theme-primary flex items-center gap-2">
                           <span>PRISM</span>
-                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.3</span>
+                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.4</span>
                         </h4>
                         <p className="text-[11.5px] text-theme-muted">
                           Direct GitHub releases update channel (fafaidot/Prism-Soundboard)
@@ -1907,7 +2093,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Clean Footer Bar */}
           <footer className="h-16 px-8 border-t border-white/[0.08] flex items-center justify-between frosted-modal-chrome bg-white/[0.025] shrink-0">
             <div className="flex items-center gap-2 text-[11.5px] text-theme-muted">
-              <span>PRISM v1.7.3</span>
+              <span>PRISM v1.7.4</span>
               <span>•</span>
               <button
                 type="button"

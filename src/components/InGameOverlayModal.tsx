@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { SoundItem, ReproductionMode, YouTubeSearchResult } from '../types';
+import { SoundItem, ReproductionMode, YouTubeSearchResult, VideoClipItem } from '../types';
 import {
   Volume2,
   Mic,
@@ -25,6 +25,7 @@ import {
   Pencil,
   AudioWaveform,
   Disc,
+  Film,
 } from 'lucide-react';
 import prismLogo from '../assets/Prism.png';
 import { audioEngine } from '../services/audioEngine';
@@ -32,6 +33,8 @@ import { YouTubeSearchModal } from './YouTubeSearchModal';
 import { AudioTrimmerModal } from './AudioTrimmerModal';
 import { EditSoundModal } from './EditSoundModal';
 import { SoundCard } from './SoundCard';
+import { ClipCard } from './ClipCard';
+import { VideoPlayerModal } from './VideoPlayerModal';
 import { Slider } from './Slider';
 import { formatSoundDisplayTitle } from '../utils/soundDisplay';
 
@@ -63,6 +66,9 @@ interface InGameOverlayModalProps {
   onDuplicateSound?: (sound: SoundItem) => void;
   onAddSound?: () => void;
   onDownloadSound?: (result: YouTubeSearchResult) => Promise<void>;
+  videoClips?: VideoClipItem[];
+  onVideoClipsChange?: React.Dispatch<React.SetStateAction<VideoClipItem[]>>;
+  onSoundAdded?: (sound: SoundItem) => void;
   accentColor?: string;
 }
 
@@ -76,20 +82,29 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   speakerVolume,
   micProjectionVolume = 100,
   hearMyself = false,
+  recordDuration = 30,
   onPlaySound,
   onStopAll,
   onClose,
   onSpeakerVolumeChange,
   onMicProjectionVolumeChange,
   onToggleHearMyself,
+  onStartRecordClip,
   onUpdateSound,
   onDeleteSound,
   onDuplicateSound,
   onDownloadSound,
+  videoClips = [],
+  onVideoClipsChange,
+  onSoundAdded,
   accentColor,
 }) => {
   const accent = accentColor || 'var(--accent-color)';
   const [sounds, setSounds] = useState<SoundItem[]>(initialSounds);
+  const [activeHudView, setActiveHudView] = useState<'sounds' | 'video'>('sounds');
+  const [videoFilter, setVideoFilter] = useState<'all' | 'favorites'>('all');
+  const [activePlayingVideo, setActivePlayingVideo] = useState<VideoClipItem | null>(null);
+  const [openVideoInTrimMode, setOpenVideoInTrimMode] = useState(false);
   const [selectedSoundId, setSelectedSoundId] = useState<string | null>(() => {
     if (activeSoundIds && activeSoundIds.length > 0) {
       return activeSoundIds[activeSoundIds.length - 1];
@@ -214,6 +229,32 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
     });
   }, [sounds, searchQuery, activeFilter, sortBy]);
 
+  const filteredClips = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const result = videoClips.filter((clip) => {
+      const matchSearch =
+        !q ||
+        clip.title.toLowerCase().includes(q) ||
+        (clip.game && clip.game.toLowerCase().includes(q));
+      const matchFilter = videoFilter === 'favorites' ? !!clip.isFavorite : true;
+      return matchSearch && matchFilter;
+    });
+
+    return [...result].sort((a, b) => {
+      switch (sortBy) {
+        case 'oldest':
+          return (a.dateAdded || 0) - (b.dateAdded || 0);
+        case 'alphabetical':
+          return a.title.localeCompare(b.title);
+        case 'duration':
+          return (b.duration || 0) - (a.duration || 0);
+        case 'newest':
+        default:
+          return (b.dateAdded || 0) - (a.dateAdded || 0);
+      }
+    });
+  }, [videoClips, searchQuery, videoFilter, sortBy]);
+
   const selectedSound = useMemo(() => {
     if (!selectedSoundId) return null;
     return sounds.find((s) => s.id === selectedSoundId) || null;
@@ -225,6 +266,11 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (activePlayingVideo) {
+          setActivePlayingVideo(null);
+          setOpenVideoInTrimMode(false);
+          return;
+        }
         if (isHudYouTubeOpen) {
           setIsHudYouTubeOpen(false);
           return;
@@ -243,7 +289,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isStandaloneOverlay, isHudYouTubeOpen, isHudTrimmerOpen, isHudEditOpen, onClose]);
+  }, [isOpen, isStandaloneOverlay, activePlayingVideo, isHudYouTubeOpen, isHudTrimmerOpen, isHudEditOpen, onClose]);
 
   if (!isOpen && !isStandaloneOverlay) return null;
 
@@ -350,7 +396,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isHudTrimmerOpen && !isHudYouTubeOpen && !isHudEditOpen) {
+        if (e.target === e.currentTarget && !isHudTrimmerOpen && !isHudYouTubeOpen && !isHudEditOpen && !activePlayingVideo) {
           onClose();
         }
       }}
@@ -368,23 +414,95 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
       >
         {/* Top Command Bar — Matches Main App */}
         <header className="h-14 px-4 bg-[#060608] border-b border-white/[0.08] flex items-center justify-between gap-4 shrink-0">
-          {/* Left: Brand + Circular Sounds Tab + Search */}
+          {/* Left: Brand + Circular Sounds/Video Tabs + Search */}
           <div className="flex items-center gap-4 flex-1 min-w-0 h-full">
             <div className="flex items-center gap-2 shrink-0">
               <img src={prismLogo} alt="PRISM" className="w-4 h-4 object-contain pointer-events-none" />
               <span className="text-[12px] font-semibold text-white">PRISM</span>
             </div>
 
-            <div className="relative h-full px-3 flex items-center gap-2.5 shrink-0">
-              <span className="w-7 h-7 rounded-full bg-white border border-white text-[#060608] flex items-center justify-center">
-                <AudioWaveform size={14} strokeWidth={2} />
-              </span>
-              <span className="text-[13px] font-semibold text-white">Sounds</span>
-              <span className="text-[10.5px] font-mono tabular-nums text-zinc-300">{sounds.length}</span>
-              <span
-                aria-hidden="true"
-                className="absolute left-1.5 right-1.5 bottom-[-1px] h-[2px] bg-white rounded-full"
-              />
+            <div role="tablist" aria-label="HUD View" className="relative flex items-center h-full shrink-0">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeHudView === 'sounds'}
+                onClick={() => setActiveHudView('sounds')}
+                className="group relative h-full px-3 flex items-center gap-2.5 transition-colors duration-200 cursor-pointer"
+              >
+                <span
+                  className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeHudView === 'sounds'
+                      ? 'bg-white border-white text-[#060608]'
+                      : 'bg-[#16161b] border-white/[0.09] text-zinc-400 group-hover:bg-[#1e1e24] group-hover:text-zinc-200'
+                  }`}
+                >
+                  <AudioWaveform size={14} strokeWidth={2} />
+                </span>
+                <span
+                  className={`text-[13px] transition-colors duration-200 ${
+                    activeHudView === 'sounds'
+                      ? 'text-white font-semibold'
+                      : 'text-zinc-400 group-hover:text-zinc-200 font-medium'
+                  }`}
+                >
+                  Sounds
+                </span>
+                <span
+                  className={`text-[10.5px] font-mono tabular-nums transition-colors duration-200 ${
+                    activeHudView === 'sounds' ? 'text-zinc-300' : 'text-zinc-500'
+                  }`}
+                >
+                  {sounds.length}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`absolute left-1.5 right-1.5 bottom-[-1px] h-[2px] bg-white rounded-full transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeHudView === 'sounds' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+                  }`}
+                />
+              </button>
+
+              <span aria-hidden="true" className="w-4 h-[1px] bg-white/[0.14] mx-0.5 shrink-0" />
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeHudView === 'video'}
+                onClick={() => setActiveHudView('video')}
+                className="group relative h-full px-3 flex items-center gap-2.5 transition-colors duration-200 cursor-pointer"
+              >
+                <span
+                  className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeHudView === 'video'
+                      ? 'bg-white border-white text-[#060608]'
+                      : 'bg-[#16161b] border-white/[0.09] text-zinc-400 group-hover:bg-[#1e1e24] group-hover:text-zinc-200'
+                  }`}
+                >
+                  <Film size={14} strokeWidth={2} />
+                </span>
+                <span
+                  className={`text-[13px] transition-colors duration-200 ${
+                    activeHudView === 'video'
+                      ? 'text-white font-semibold'
+                      : 'text-zinc-400 group-hover:text-zinc-200 font-medium'
+                  }`}
+                >
+                  Video
+                </span>
+                <span
+                  className={`text-[10.5px] font-mono tabular-nums transition-colors duration-200 ${
+                    activeHudView === 'video' ? 'text-zinc-300' : 'text-zinc-500'
+                  }`}
+                >
+                  {videoClips.length}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`absolute left-1.5 right-1.5 bottom-[-1px] h-[2px] bg-white rounded-full transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeHudView === 'video' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+                  }`}
+                />
+              </button>
             </div>
 
             <div className="relative flex items-center flex-1 max-w-xs">
@@ -393,7 +511,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search sounds"
+                placeholder={activeHudView === 'video' ? 'Search clips' : 'Search sounds'}
                 className="w-full h-9 pl-9 pr-8 text-[12.5px] rounded-[20px] bg-[#0e0e12] border border-white/[0.075] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:bg-[#121218] focus:border-white/[0.22] transition-all duration-200"
               />
               {searchQuery && (
@@ -450,14 +568,25 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setIsHudYouTubeOpen(true)}
-              className="group h-9 px-3.5 rounded-[20px] bg-accent text-accent-contrast font-semibold text-[12px] hover:opacity-92 active:scale-[0.96] flex items-center gap-1.5 transition-all duration-200"
-            >
-              <Plus size={14} strokeWidth={2.25} className="transition-transform duration-250 group-hover:rotate-90" />
-              <span>Add sound</span>
-            </button>
+            {activeHudView === 'video' && onStartRecordClip ? (
+              <button
+                type="button"
+                onClick={onStartRecordClip}
+                className="h-9 px-3.5 rounded-[20px] bg-accent text-accent-contrast font-semibold text-[12px] hover:opacity-92 active:scale-[0.96] flex items-center gap-1.5 transition-all duration-200 cursor-pointer"
+              >
+                <Clapperboard size={14} strokeWidth={2.1} />
+                <span>Clip {recordDuration}s</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsHudYouTubeOpen(true)}
+                className="group h-9 px-3.5 rounded-[20px] bg-accent text-accent-contrast font-semibold text-[12px] hover:opacity-92 active:scale-[0.96] flex items-center gap-1.5 transition-all duration-200 cursor-pointer"
+              >
+                <Plus size={14} strokeWidth={2.25} className="transition-transform duration-250 group-hover:rotate-90" />
+                <span>Add sound</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -475,37 +604,69 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
           <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#060608] overflow-hidden">
             {/* Filter + Sort Row — Matches Main App */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3 shrink-0">
-              <div
-                className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
-                role="tablist"
-                aria-label="Overlay filters"
-              >
-                {([
-                  { id: 'all', label: 'All' },
-                  { id: 'favorites', label: 'Favorites' },
-                  { id: 'clips', label: 'Clips' },
-                  { id: 'audio', label: 'Audio' },
-                  { id: 'youtube', label: 'YouTube' },
-                ] as const).map((tab) => {
-                  const isActive = activeFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveFilter(tab.id)}
-                      className={`h-7 px-3 rounded-[20px] text-[12px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                        isActive
-                          ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
-                          : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {activeHudView === 'sounds' ? (
+                <div
+                  className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
+                  role="tablist"
+                  aria-label="Overlay filters"
+                >
+                  {([
+                    { id: 'all', label: 'All' },
+                    { id: 'favorites', label: 'Favorites' },
+                    { id: 'clips', label: 'Clips' },
+                    { id: 'audio', label: 'Audio' },
+                    { id: 'youtube', label: 'YouTube' },
+                  ] as const).map((tab) => {
+                    const isActive = activeFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveFilter(tab.id)}
+                        className={`h-7 px-3 rounded-[20px] text-[12px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          isActive
+                            ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
+                            : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
+                  role="tablist"
+                  aria-label="Video filters"
+                >
+                  {([
+                    { id: 'all', label: 'All', count: videoClips.length },
+                    { id: 'favorites', label: 'Favorites', count: videoClips.filter((c) => c.isFavorite).length },
+                  ] as const).map((tab) => {
+                    const isActive = videoFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setVideoFilter(tab.id)}
+                        className={`h-7 px-3 rounded-[20px] text-[12px] border flex items-center gap-1.5 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          isActive
+                            ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
+                            : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="text-[10.5px] font-mono tabular-nums text-zinc-500">{tab.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Sort Dropdown */}
               <div className="relative">
@@ -546,26 +707,104 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               </div>
             </div>
 
-            {/* Sound Cards Grid — Uses Real SoundCard (18-bar Waveforms & Clean Titles) */}
-            <div className="flex-1 overflow-y-auto px-5 pb-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 content-start auto-rows-max items-start">
-              {filteredSounds.length === 0 ? (
-                <div className="col-span-full py-20 text-center text-zinc-500 text-[13px] font-medium">
-                  No sounds found
-                </div>
-              ) : (
-                filteredSounds.map((sound) => (
-                  <SoundCard
-                    key={sound.id}
-                    sound={sound}
-                    isSelected={selectedSoundId === sound.id}
-                    isPlaying={activeSoundIds.includes(sound.id)}
-                    accentColor={accent}
-                    onSelect={() => setSelectedSoundId(sound.id)}
-                    onPlay={() => onPlaySound(sound)}
-                  />
-                ))
-              )}
-            </div>
+            {/* Content Grid: Sounds or Video Clips */}
+            {activeHudView === 'sounds' ? (
+              <div className="flex-1 overflow-y-auto px-5 pb-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 content-start auto-rows-max items-start">
+                {filteredSounds.length === 0 ? (
+                  <div className="col-span-full py-20 text-center text-zinc-500 text-[13px] font-medium">
+                    No sounds found
+                  </div>
+                ) : (
+                  filteredSounds.map((sound) => (
+                    <SoundCard
+                      key={sound.id}
+                      sound={sound}
+                      isSelected={selectedSoundId === sound.id}
+                      isPlaying={activeSoundIds.includes(sound.id)}
+                      accentColor={accent}
+                      onSelect={() => setSelectedSoundId(sound.id)}
+                      onPlay={() => onPlaySound(sound)}
+                    />
+                  ))
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto px-5 pb-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 content-start auto-rows-max items-start">
+                {filteredClips.length === 0 ? (
+                  <div className="col-span-full py-20 flex flex-col items-center justify-center text-center gap-2">
+                    <div className="w-11 h-11 rounded-[20px] bg-[#111114] border border-white/[0.075] flex items-center justify-center text-zinc-500 mb-1">
+                      <Film size={19} />
+                    </div>
+                    <p className="text-[13px] font-medium text-zinc-300">
+                      {searchQuery.trim() ? 'No matching video clips' : 'No video clips yet'}
+                    </p>
+                    <p className="text-[11.5px] text-zinc-500">
+                      {searchQuery.trim()
+                        ? 'Try a different search term or clear filters.'
+                        : 'Save a replay clip to watch, trim, or extract audio here.'}
+                    </p>
+                  </div>
+                ) : (
+                  filteredClips.map((clip) => (
+                    <ClipCard
+                      key={clip.id}
+                      clip={clip}
+                      accentColor={accent}
+                      onClick={() => {
+                        setOpenVideoInTrimMode(false);
+                        setActivePlayingVideo(clip);
+                      }}
+                      onToggleFavorite={async () => {
+                        if (window.soundboardAPI?.toggleFavoriteVideoClip) {
+                          await window.soundboardAPI.toggleFavoriteVideoClip(clip.id);
+                        }
+                        onVideoClipsChange?.((prev) =>
+                          prev.map((c) => (c.id === clip.id ? { ...c, isFavorite: !c.isFavorite } : c))
+                        );
+                      }}
+                      onOpenFolder={() => {
+                        window.soundboardAPI?.showItemInFolder?.(clip.filePath);
+                      }}
+                      onCopyFile={async () => {
+                        if (window.soundboardAPI?.copyFileToClipboard) {
+                          return await window.soundboardAPI.copyFileToClipboard(clip.filePath);
+                        }
+                        return false;
+                      }}
+                      onRename={async (newTitle) => {
+                        if (window.soundboardAPI?.renameVideoClip) {
+                          await window.soundboardAPI.renameVideoClip(clip.id, newTitle);
+                        }
+                        onVideoClipsChange?.((prev) =>
+                          prev.map((c) => (c.id === clip.id ? { ...c, title: newTitle } : c))
+                        );
+                      }}
+                      onExtractToSoundboard={async () => {
+                        if (window.soundboardAPI?.extractAudioFromVideoClip) {
+                          const newSound = await window.soundboardAPI.extractAudioFromVideoClip(clip);
+                          if (newSound) {
+                            setSounds((prev) => [newSound, ...prev]);
+                            onSoundAdded?.(newSound);
+                            setActiveHudView('sounds');
+                            setSelectedSoundId(newSound.id);
+                          }
+                        }
+                      }}
+                      onTrim={() => {
+                        setOpenVideoInTrimMode(true);
+                        setActivePlayingVideo(clip);
+                      }}
+                      onDelete={async () => {
+                        if (window.soundboardAPI?.deleteVideoClip) {
+                          await window.soundboardAPI.deleteVideoClip(clip.id);
+                        }
+                        onVideoClipsChange?.((prev) => prev.filter((c) => c.id !== clip.id));
+                      }}
+                    />
+                  ))
+                )}
+              </div>
+            )}
 
             {/* Floating Bottom Bar — Matches BottomToolbar.tsx */}
             <div className="w-full px-3 pb-3 pt-1 select-none shrink-0 z-20">
@@ -727,8 +966,8 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             </div>
           </div>
 
-          {/* Right Inspector Sidebar — Matches ControlPanel.tsx */}
-          {selectedSound ? (
+          {/* Right Inspector Sidebar — Matches ControlPanel.tsx (Sounds view only) */}
+          {activeHudView === 'sounds' && (selectedSound ? (
             <aside className="w-[296px] min-w-[296px] h-full bg-[#09090b] border-l border-white/[0.065] flex flex-col overflow-y-auto p-3.5 select-none gap-3.5 shrink-0">
               {/* Top Utility Row */}
               <div className="grid grid-cols-4 gap-1.5">
@@ -938,7 +1177,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               </div>
               <h3 className="text-[13px] font-medium text-zinc-300">No selection</h3>
             </aside>
-          )}
+          ))}
         </div>
       </div>
 
@@ -997,6 +1236,72 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             if (onUpdateSound) onUpdateSound(updated);
             setSounds((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
             setIsHudEditOpen(false);
+          }}
+        />
+      )}
+
+      {activePlayingVideo && (
+        <VideoPlayerModal
+          clip={activePlayingVideo}
+          accentColor={accent}
+          initialTrimMode={openVideoInTrimMode}
+          onClose={() => {
+            setActivePlayingVideo(null);
+            setOpenVideoInTrimMode(false);
+          }}
+          onOpenFolder={() => {
+            window.soundboardAPI?.showItemInFolder?.(activePlayingVideo.filePath);
+          }}
+          onCopyFile={async () => {
+            if (window.soundboardAPI?.copyFileToClipboard) {
+              return await window.soundboardAPI.copyFileToClipboard(activePlayingVideo.filePath);
+            }
+            return false;
+          }}
+          onRename={async (newTitle) => {
+            if (window.soundboardAPI?.renameVideoClip) {
+              await window.soundboardAPI.renameVideoClip(activePlayingVideo.id, newTitle);
+            }
+            onVideoClipsChange?.((prev) =>
+              prev.map((c) => (c.id === activePlayingVideo.id ? { ...c, title: newTitle } : c))
+            );
+            setActivePlayingVideo((prev) => (prev ? { ...prev, title: newTitle } : null));
+          }}
+          onDelete={async () => {
+            if (window.soundboardAPI?.deleteVideoClip) {
+              await window.soundboardAPI.deleteVideoClip(activePlayingVideo.id);
+            }
+            onVideoClipsChange?.((prev) => prev.filter((c) => c.id !== activePlayingVideo.id));
+            setActivePlayingVideo(null);
+          }}
+          onExtractToSoundboard={async () => {
+            if (window.soundboardAPI?.extractAudioFromVideoClip) {
+              const newSound = await window.soundboardAPI.extractAudioFromVideoClip(activePlayingVideo);
+              if (newSound) {
+                setSounds((prev) => [newSound, ...prev]);
+                onSoundAdded?.(newSound);
+                setActiveHudView('sounds');
+                setSelectedSoundId(newSound.id);
+                setActivePlayingVideo(null);
+              }
+            }
+          }}
+          onSaveTrimmedClip={async (startSec, endSec, saveAsNew) => {
+            if (window.soundboardAPI?.trimVideoClip) {
+              const trimmed = await window.soundboardAPI.trimVideoClip({
+                clipId: activePlayingVideo.id,
+                startSec,
+                endSec,
+                saveAsNew,
+              });
+              if (trimmed) {
+                onVideoClipsChange?.((prev) => {
+                  if (saveAsNew) return [trimmed, ...prev];
+                  return prev.map((c) => (c.id === trimmed.id ? trimmed : c));
+                });
+                setActivePlayingVideo(trimmed);
+              }
+            }
           }}
         />
       )}

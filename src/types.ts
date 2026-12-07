@@ -78,6 +78,8 @@ export interface AudioSettings {
   remoteGuestPin?: string; // 4-6 digit Friend PIN
   remoteGuestPermissions?: RemoteGuestPermissions;
   remoteGuestCooldownSeconds?: number; // Spam cooldown in seconds between Friend sound triggers (default 1)
+  gameAliases?: Record<string, string>; // Map detected process/app name -> custom display name (e.g. FortniteClient -> Fortnite)
+  detectedGames?: string[]; // Recently detected foreground process/app names for easy aliasing
 }
 
 export interface RemoteGuestPermissions {

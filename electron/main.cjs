@@ -1989,7 +1989,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.3';
+    let currentVersion = '1.7.4';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -2274,13 +2274,130 @@ ipcMain.handle('replay-get-status', async () => {
   return replayEngine.getStatus();
 });
 
+function cleanAppOrGameName(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  let name = raw
+    .replace(/\u2122|\u00AE|\u00A9/g, '')
+    .replace(/-Win64-Shipping|-Win32-Shipping|\.exe$/gi, '')
+    .trim();
+  if (!name || name.length < 2) return '';
+  const lower = name.toLowerCase();
+  if (
+    lower === 'electron' ||
+    lower === 'prism soundboard' ||
+    lower === 'prism' ||
+    lower === 'applicationframehost' ||
+    lower === 'shellexperiencehost' ||
+    lower === 'searchhost' ||
+    lower === 'explorer' ||
+    lower === 'windows explorer' ||
+    lower === 'microsoft® windows® operating system' ||
+    lower === 'microsoft windows operating system'
+  ) {
+    return '';
+  }
+  return name;
+}
+
+function resolveGameAlias(rawName) {
+  if (!rawName || rawName === 'Desktop') return rawName || 'Desktop';
+  try {
+    const s = storageManager.loadSettings() || {};
+    const aliases = s.gameAliases || {};
+    const lowerRaw = rawName.toLowerCase();
+    for (const [k, v] of Object.entries(aliases)) {
+      if (k && k.toLowerCase() === lowerRaw && typeof v === 'string' && v.trim()) {
+        return v.trim();
+      }
+    }
+  } catch (_) {}
+  return rawName;
+}
+
+function recordDetectedGame(rawName) {
+  if (!rawName || rawName === 'Desktop') return;
+  try {
+    const s = storageManager.loadSettings() || {};
+    const list = Array.isArray(s.detectedGames) ? [...s.detectedGames] : [];
+    const exists = list.some((g) => g.toLowerCase() === rawName.toLowerCase());
+    if (!exists) {
+      const updatedList = [rawName, ...list].slice(0, 50);
+      const nextSettings = { ...s, detectedGames: updatedList };
+      storageManager.saveSettings(nextSettings, true);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('settings-sync', nextSettings);
+      }
+    }
+  } catch (_) {}
+}
+
+function detectForegroundGameName() {
+  return new Promise((resolve) => {
+    const ps = [
+      'Add-Type -TypeDefinition @"',
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public class FgWin {',
+      '  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();',
+      '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
+      '}',
+      '"@',
+      '$h = [FgWin]::GetForegroundWindow()',
+      '$p = [uint32]0',
+      '[void][FgWin]::GetWindowThreadProcessId($h, [ref]$p)',
+      '$proc = Get-Process -Id $p -ErrorAction SilentlyContinue',
+      'if ($proc) {',
+      '  $pn = $proc.ProcessName',
+      '  $prod = ""; try { $prod = $proc.MainModule.FileVersionInfo.ProductName } catch {}',
+      '  $desc = ""; try { $desc = $proc.MainModule.FileVersionInfo.FileDescription } catch {}',
+      '  $wt = $proc.MainWindowTitle',
+      '  Write-Output "$pn`t$prod`t$desc`t$wt"',
+      '}',
+    ].join('\n');
+    const encoded = Buffer.from(ps, 'utf16le').toString('base64');
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { windowsHide: true, timeout: 1800 },
+      (err, stdout) => {
+        if (err || !stdout) return resolve('Desktop');
+        const parts = stdout.trim().split('\t');
+        const candidates = [parts[1], parts[2], parts[0], parts[3]];
+        for (const c of candidates) {
+          const cleaned = cleanAppOrGameName(c);
+          if (cleaned) {
+            recordDetectedGame(cleaned);
+            return resolve(resolveGameAlias(cleaned));
+          }
+        }
+        resolve('Desktop');
+      }
+    );
+  });
+}
+
+function formatClipMetadataTitle(gameName) {
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return `${gameName || 'Desktop'} · ${dateStr} · ${timeStr}`;
+}
+
+function formatAudioClipTitle() {
+  const now = new Date();
+  const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const dateStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return `Clip · ${timeStr} · ${dateStr}`;
+}
+
 ipcMain.handle('replay-save-audio-clip', async (_event, { durationSeconds, title } = {}) => {
   try {
     ensureStorageDirectories();
+    const effectiveTitle = title || formatAudioClipTitle();
     const res = replayEngine.saveAudioClip({
       audioDir: AUDIO_DIR,
       durationSeconds: durationSeconds || 5,
-      title,
+      title: effectiveTitle,
     });
     if (res.success) {
       remoteServer.broadcastToast(`Saved audio clip: ${res.title}`, 'success');
@@ -2295,11 +2412,13 @@ ipcMain.handle('replay-save-audio-clip', async (_event, { durationSeconds, title
 ipcMain.handle('replay-save-clip', async (_event, { title, durationSeconds, game } = {}) => {
   try {
     ensureStorageDirectories();
+    const gameName = game || (await detectForegroundGameName());
+    const effectiveTitle = title || formatClipMetadataTitle(gameName);
     const res = await replayEngine.saveClip({
       videosDir: VIDEOS_DIR,
-      title,
+      title: effectiveTitle,
       durationSeconds,
-      game,
+      game: gameName,
     });
     if (res.success && res.clip) {
       const existingClips = storageManager.loadVideoClips();

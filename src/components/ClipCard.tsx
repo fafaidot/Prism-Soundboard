@@ -65,13 +65,9 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   const formatDate = (timestamp: number) => {
     if (!timestamp) return 'Today';
     const d = new Date(timestamp);
-    const now = new Date();
-    const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
-    if (diffDays === 0) {
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
-    if (diffDays === 1) return 'Yesterday';
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const datePart = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const timePart = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `${datePart} · ${timePart}`;
   };
 
   const resolutionLabel = clip.height
@@ -243,9 +239,12 @@ export const ClipCard: React.FC<ClipCardProps> = ({
               {clip.title}
             </h3>
           )}
-          <div className="flex items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 tabular-nums">
-            <span>{formatDate(clip.dateAdded)}</span>
-            <span className="font-mono text-[10.5px] text-slate-500/80">{formatSize(clip.fileSize)}</span>
+          <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
+            {clip.game && <span className="text-zinc-400 font-medium shrink-0">{clip.game}</span>}
+            {clip.game && <span className="text-zinc-600">·</span>}
+            <span className="truncate">{formatDate(clip.dateAdded)}</span>
+            <span className="text-zinc-600">·</span>
+            <span className="font-mono text-[10.5px] text-slate-500/80 shrink-0">{formatSize(clip.fileSize)}</span>
           </div>
         </div>
 
