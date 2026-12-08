@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshots/hero-banner.png" alt="Prism Soundboard" width="100%" />
+  <img src="docs/screenshots/hero-banner.png?v=2" alt="Prism Soundboard" width="100%" />
 </p>
 
 <p align="center">
@@ -31,7 +31,7 @@ Trigger sounds with global hotkeys while you game, clip the last few seconds of 
 - Share a link so friends can trigger your sounds
 
 <p align="center">
-  <img src="docs/screenshots/feature-grid.png" alt="Prism feature overview" width="100%" />
+  <img src="docs/screenshots/feature-grid.png?v=2" alt="Prism feature overview" width="100%" />
 </p>
 
 ---
@@ -41,7 +41,7 @@ Trigger sounds with global hotkeys while you game, clip the last few seconds of 
 Bind any sound to a global hotkey and play it into Discord or in-game voice chat without tabbing out. Each sound has its own volume, speed, trim points, and playback behavior, plus a single panic key to stop all audio at once.
 
 <p align="center">
-  <img src="docs/screenshots/sounds-main.png" alt="Prism main soundboard window" width="100%" />
+  <img src="docs/screenshots/sounds-main.png?v=2" alt="Prism main soundboard window" width="100%" />
 </p>
 
 ---
@@ -56,11 +56,11 @@ Prism Deck lets you trigger sounds from any phone browser without installing a m
 - **Security:** Nobody can connect unless you turn Prism Deck on and they have your active PIN. Turning off the server or closing Prism shuts down both the local remote and the public link immediately.
 
 <p align="center">
-  <img src="docs/screenshots/prism-deck-remote.png" alt="Prism Deck running on a phone next to the desktop app" width="100%" />
+  <img src="docs/screenshots/prism-deck-remote.png?v=2" alt="Prism Deck running on a phone next to the desktop app" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/prism-deck-share.png" alt="Prism Deck share link and PIN dialog" width="100%" />
+  <img src="docs/screenshots/prism-deck-share.png?v=2" alt="Prism Deck share link and PIN dialog" width="100%" />
 </p>
 
 ---
@@ -70,7 +70,7 @@ Prism Deck lets you trigger sounds from any phone browser without installing a m
 Keep an always-on replay buffer running in the background from **15 seconds up to 2 minutes**. Press `F10` to save the last clip to disk, trim it in-app, or extract its audio straight into your soundboard.
 
 <p align="center">
-  <img src="docs/screenshots/video-replay.png" alt="Prism video replay buffer tab" width="100%" />
+  <img src="docs/screenshots/video-replay.png?v=2" alt="Prism video replay buffer tab" width="100%" />
 </p>
 
 ---
