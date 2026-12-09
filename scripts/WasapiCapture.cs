@@ -8,7 +8,7 @@ using System.Threading;
 // Native Windows WASAPI Dual-Stream Audio Capture Helper for Prism Soundboard
 // Captures BOTH:
 //   1) Desktop/Game System Audio Loopback (eRender + AUDCLNT_STREAMFLAGS_LOOPBACK)
-//   2) Physical Hardware Microphone (eCapture, excluding virtual VB-CABLE/Voicemod)
+//   2) Physical Hardware Microphone (eCapture, excluding virtual audio cables)
 // Resamples both to 48 kHz Stereo float, mixes at balanced gain with soft limiting,
 // and streams constant-rate 48 kHz Stereo 16-bit signed PCM (s16le) to stdout.
 // Zero external dependencies — pure Win32 Core Audio COM interop.

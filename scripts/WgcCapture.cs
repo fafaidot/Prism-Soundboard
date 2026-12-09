@@ -8,8 +8,8 @@ using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
 
-// Native Windows Graphics Capture (WGC) + Direct3D 11 Screen Capture Helper for Prism Soundboard
-// Uses the exact same WGC + D3D11 push-capture + CFR pacer architecture as Ombra:
+// Native Windows Graphics Capture (WGC) + Direct3D 11 Screen Capture Helper for PRISM
+// Uses WGC + D3D11 push-capture + CFR pacer architecture:
 //   - Captures primary monitor via IGraphicsCaptureItemInterop::CreateForMonitor
 //   - Works on Windows 10/11 even when legacy GDI (gdigrab) or DXGI Desktop Duplication (ddagrab) fail with Error 5
 //   - Streams constant-framerate BGRA frames to stdout for direct GPU encoding (NVENC / AMF / QSV / x264)
@@ -187,7 +187,7 @@ class WgcCapture
 
             IDirect3DDevice winrtDevice = (IDirect3DDevice)Marshal.GetObjectForIUnknown(winrtDevicePtr);
 
-            // Create GraphicsCaptureItem for the primary monitor (same as Ombra's CreateForMonitor)
+            // Create GraphicsCaptureItem for the primary monitor via CreateForMonitor
             Guid interopGuid = typeof(IGraphicsCaptureItemInterop).GUID;
             IntPtr factoryPtr;
             hr = RoGetActivationFactory("Windows.Graphics.Capture.GraphicsCaptureItem", ref interopGuid, out factoryPtr);
@@ -335,7 +335,7 @@ class WgcCapture
             Console.Error.WriteLine("READY:" + outWidth + "x" + outHeight);
             Console.Error.Flush();
 
-            // Constant-framerate pacer loop (exact Ombra CFR pacer model)
+            // Constant-framerate pacer loop
             Stream stdout = Console.OpenStandardOutput();
             Stopwatch sw = Stopwatch.StartNew();
             double frameIntervalMs = 1000.0 / targetFps;

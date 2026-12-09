@@ -19,6 +19,7 @@ interface SoundCardProps {
   playingActor?: ActivePlaybackEntry | null;
   playbackProgress?: number;
   accentColor: string;
+  compact?: boolean;
   isListeningHotkey?: boolean;
   onSelect: () => void;
   onPlay: () => void;
@@ -111,6 +112,7 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
   isPlaying,
   playingActor,
   accentColor,
+  compact = false,
   onSelect,
   onPlay,
 }) => {
@@ -137,7 +139,7 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
               }
             : undefined
         }
-        className={`frosted-card relative flex flex-col p-2 rounded-[20px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] active:scale-[0.98] overflow-hidden ${
+        className={`frosted-card relative flex flex-col ${compact ? 'p-1.5 rounded-[14px]' : 'p-2 rounded-[20px]'} border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] active:scale-[0.98] overflow-hidden ${
           isPlaying
             ? 'bg-[#16161b] border-white/[0.32] prism-playing-card'
             : isSelected
@@ -221,8 +223,8 @@ const SoundCardComponent: React.FC<SoundCardProps> = ({
         </div>
 
         {/* Concise Title */}
-        <div className="relative z-10 mt-2 px-1">
-          <h4 className="text-[12.5px] font-medium text-zinc-100 truncate leading-snug">
+        <div className={`relative z-10 ${compact ? 'mt-1.5 px-0.5' : 'mt-2 px-1'}`}>
+          <h4 className={`${compact ? 'text-[11px]' : 'text-[12.5px]'} font-medium text-zinc-100 truncate leading-snug`}>
             {displayTitle}
           </h4>
         </div>
@@ -248,6 +250,7 @@ export const SoundCard = React.memo(SoundCardComponent, (prev, next) => {
     prev.playingActor?.actorId === next.playingActor?.actorId &&
     prev.playingActor?.initials === next.playingActor?.initials &&
     prev.playingActor?.color === next.playingActor?.color &&
-    prev.accentColor === next.accentColor
+    prev.accentColor === next.accentColor &&
+    prev.compact === next.compact
   );
 });

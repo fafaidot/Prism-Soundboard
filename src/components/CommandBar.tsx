@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
   X,
@@ -78,7 +78,26 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   clipsCount = 0,
 }) => {
   const [showDurationMenu, setShowDurationMenu] = useState(false);
+  const durationMenuRef = useRef<HTMLDivElement | null>(null);
   const isVideoTab = activeView === 'clips';
+
+  useEffect(() => {
+    if (!showDurationMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (durationMenuRef.current && !durationMenuRef.current.contains(e.target as Node)) {
+        setShowDurationMenu(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowDurationMenu(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showDurationMenu]);
 
   return (
     <div className="h-14 px-4 bg-[#060608] border-b border-white/[0.08] flex items-center justify-between gap-4 select-none relative z-30">
@@ -233,7 +252,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           <Headphones size={14} className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110" />
         </button>
 
-        <div className="relative flex items-center">
+        <div ref={durationMenuRef} className="relative flex items-center">
           <div className="flex items-center h-9 rounded-[20px] bg-[#0e0e12] border border-white/[0.075] hover:border-white/[0.14] overflow-hidden transition-colors duration-200">
             <button
               type="button"

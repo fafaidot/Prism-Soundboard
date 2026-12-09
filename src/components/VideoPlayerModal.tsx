@@ -1,5 +1,6 @@
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { VideoClipItem } from '../types';
+import { ClipOriginRect } from './ClipCard';
 import {
   X,
   Play,
@@ -23,6 +24,7 @@ interface VideoPlayerModalProps {
   clip: VideoClipItem;
   accentColor: string;
   initialTrimMode?: boolean;
+  originRect?: ClipOriginRect | null;
   onClose: () => void;
   onExtractToSoundboard: () => void;
   onOpenFolder: () => void;
@@ -38,6 +40,7 @@ const TICK_COUNT = 36;
 export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   clip,
   accentColor,
+  originRect,
   onClose,
   onExtractToSoundboard,
   onOpenFolder,
@@ -68,6 +71,87 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [justCopiedFile, setJustCopiedFile] = useState(false);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(clip.title);
+
+  // Grow-from-card FLIP open/close animation
+  const [backdropVisible, setBackdropVisible] = useState(false);
+  const [modalAnimStyle, setModalAnimStyle] = useState<React.CSSProperties>({
+    opacity: 0,
+  });
+  const isClosingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const computeOriginTransform = useCallback((): string => {
+    const el = containerRef.current;
+    if (!originRect || !el) return 'scale(0.94)';
+    const modalRect = el.getBoundingClientRect();
+    if (!modalRect.width || !modalRect.height) return 'scale(0.94)';
+    const dx = originRect.left + originRect.width / 2 - (modalRect.left + modalRect.width / 2);
+    const dy = originRect.top + originRect.height / 2 - (modalRect.top + modalRect.height / 2);
+    const sx = Math.max(0.12, Math.min(1, originRect.width / modalRect.width));
+    const sy = Math.max(0.12, Math.min(1, originRect.height / modalRect.height));
+    return `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+  }, [originRect]);
+
+  useLayoutEffect(() => {
+    const startTransform = computeOriginTransform();
+    setModalAnimStyle({
+      transform: startTransform,
+      opacity: originRect ? 0.35 : 0,
+      transition: 'none',
+      willChange: 'transform, opacity',
+    });
+
+    let raf2 = 0;
+    let settleTimer = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        setBackdropVisible(true);
+        setModalAnimStyle({
+          transform: 'translate3d(0, 0, 0) scale(1, 1)',
+          opacity: 1,
+          transition: 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out',
+          willChange: 'transform, opacity',
+        });
+        settleTimer = window.setTimeout(() => {
+          if (!isClosingRef.current) {
+            setModalAnimStyle({
+              transform: undefined,
+              opacity: 1,
+              transition: undefined,
+              willChange: undefined,
+            });
+          }
+        }, 320);
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      if (settleTimer) clearTimeout(settleTimer);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, [computeOriginTransform, originRect]);
+
+  const handleAnimatedClose = useCallback(() => {
+    if (isClosingRef.current) return;
+    if (isFullscreen) {
+      onClose();
+      return;
+    }
+    isClosingRef.current = true;
+    const targetTransform = computeOriginTransform();
+    setBackdropVisible(false);
+    setModalAnimStyle({
+      transform: targetTransform,
+      opacity: 0,
+      transition: 'transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 170ms ease-in',
+      willChange: 'transform, opacity',
+    });
+    closeTimerRef.current = window.setTimeout(() => {
+      onClose();
+    }, 205);
+  }, [computeOriginTransform, isFullscreen, onClose]);
 
   const accent = accentColor || 'var(--accent-color)';
   const frameStep = 1 / (clip.fps || 60);
@@ -162,7 +246,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           document.exitFullscreen().catch(() => {});
           setIsFullscreen(false);
         } else {
-          onClose();
+          handleAnimatedClose();
         }
       } else if (e.key === 'f' || e.key === 'F') {
         toggleFullscreen();
@@ -183,7 +267,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFullscreen, onClose, toggleFullscreen, togglePlayPause, stepFrame, currentTime, trimStart, trimEnd, duration]);
+  }, [isFullscreen, handleAnimatedClose, toggleFullscreen, togglePlayPause, stepFrame, currentTime, trimStart, trimEnd, duration]);
 
   // Unified timeline dragging (trim handles & playhead)
   useEffect(() => {
@@ -267,14 +351,19 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleAnimatedClose();
       }}
-      className={`fixed inset-0 z-[100] flex items-center justify-center select-none ${
-        isFullscreen ? 'p-0 bg-black' : 'p-5 bg-black/80'
+      className={`fixed inset-0 z-[100] flex items-center justify-center select-none transition-colors duration-250 ease-out ${
+        isFullscreen
+          ? 'p-0 bg-black'
+          : backdropVisible
+            ? 'p-5 bg-black/80'
+            : 'p-5 bg-black/0'
       }`}
     >
       <div
         ref={containerRef}
+        style={isFullscreen ? undefined : modalAnimStyle}
         onClick={() => {
           setShowSpeedMenu(false);
           setShowSaveMenu(false);
@@ -377,7 +466,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               />
             </div>
 
-            {/* Subtle Timeline Tick Marks (matching Ombra's ruler) */}
+            {/* Subtle Timeline Tick Marks */}
             <div className="flex items-center justify-between px-0.5 pointer-events-none">
               {Array.from({ length: TICK_COUNT }).map((_, i) => (
                 <span
@@ -388,7 +477,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             </div>
           </div>
 
-          {/* Single Row Transport & Action Controls (Exact Ombra Layout) */}
+          {/* Single Row Transport & Action Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
             {/* Left Cluster: Play, Volume, Timecode, Speed, Frame Step, Extract */}
             <div className="flex items-center gap-2.5">
@@ -593,7 +682,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                   type="button"
                   onClick={async () => {
                     await onDelete();
-                    onClose();
+                    handleAnimatedClose();
                   }}
                   aria-label="Delete clip"
                   className="w-8 h-8 rounded-[20px] bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 hover:text-rose-300 flex items-center justify-center active:scale-90 transition-all"
@@ -615,7 +704,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleAnimatedClose}
                 aria-label="Close"
                 className="w-8 h-8 rounded-[20px] bg-[#16161b] hover:bg-[#c42b1c] border border-white/[0.09] hover:border-[#c42b1c] text-zinc-300 hover:text-white flex items-center justify-center active:scale-90 transition-all"
               >

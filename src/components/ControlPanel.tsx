@@ -12,6 +12,7 @@ import {
   Pencil,
   Volume2,
   SlidersHorizontal,
+  AudioWaveform,
 } from 'lucide-react';
 import { SoundItem, ReproductionMode } from '../types';
 import { audioEngine } from '../services/audioEngine';
@@ -46,8 +47,18 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
 }) => {
   const [localVolume, setLocalVolume] = useState<number>(sound?.volume ?? 100);
   const [localSpeed, setLocalSpeed] = useState<number>(sound?.speed ?? 1.0);
+  const [localPitch, setLocalPitch] = useState<number>(sound?.pitch ?? 0);
   const volumeDebounceRef = useRef<any>(null);
   const speedDebounceRef = useRef<any>(null);
+  const pitchDebounceRef = useRef<any>(null);
+  const soundRef = useRef(sound);
+  soundRef.current = sound;
+  const localVolumeRef = useRef(localVolume);
+  localVolumeRef.current = localVolume;
+  const localSpeedRef = useRef(localSpeed);
+  localSpeedRef.current = localSpeed;
+  const localPitchRef = useRef(localPitch);
+  localPitchRef.current = localPitch;
 
   const [localMode, setLocalMode] = useState<ReproductionMode>(sound?.reproductionMode || 'stop');
   const [localOptions, setLocalOptions] = useState(
@@ -63,6 +74,7 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
     if (sound) {
       setLocalVolume(sound.volume ?? 100);
       setLocalSpeed(sound.speed ?? 1.0);
+      setLocalPitch(sound.pitch ?? 0);
       setLocalMode(sound.reproductionMode || 'stop');
       setLocalOptions(
         sound.reproductionOptions || {
@@ -73,7 +85,7 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         }
       );
     }
-  }, [sound?.id, sound?.volume, sound?.speed, sound?.reproductionMode, sound?.reproductionOptions]);
+  }, [sound?.id, sound?.volume, sound?.speed, sound?.pitch, sound?.reproductionMode, sound?.reproductionOptions]);
 
   if (!sound) {
     return (
@@ -111,6 +123,7 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
 
   const handleVolumeChange = (newVol: number) => {
     setLocalVolume(newVol);
+    localVolumeRef.current = newVol;
     audioEngine.setSoundVolume(sound.id, newVol);
     if (window.soundboardAPI?.sendIpcCommand) {
       window.soundboardAPI.sendIpcCommand('sync-sound-volume-live', { soundId: sound.id, volume: newVol });
@@ -118,15 +131,20 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
 
     if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current);
     volumeDebounceRef.current = setTimeout(() => {
+      const latest = soundRef.current;
+      if (!latest) return;
       onUpdateSound({
-        ...sound,
-        volume: newVol,
+        ...latest,
+        volume: localVolumeRef.current,
+        speed: localSpeedRef.current,
+        pitch: localPitchRef.current,
       });
     }, 150);
   };
 
   const handleSpeedChange = (newSpeed: number) => {
     setLocalSpeed(newSpeed);
+    localSpeedRef.current = newSpeed;
     audioEngine.setSoundSpeed(sound.id, newSpeed);
     if (window.soundboardAPI?.sendIpcCommand) {
       window.soundboardAPI.sendIpcCommand('sync-sound-speed-live', { soundId: sound.id, speed: newSpeed });
@@ -134,11 +152,43 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
 
     if (speedDebounceRef.current) clearTimeout(speedDebounceRef.current);
     speedDebounceRef.current = setTimeout(() => {
+      const latest = soundRef.current;
+      if (!latest) return;
       onUpdateSound({
-        ...sound,
-        speed: newSpeed,
+        ...latest,
+        volume: localVolumeRef.current,
+        speed: localSpeedRef.current,
+        pitch: localPitchRef.current,
       });
     }, 150);
+  };
+
+  const handlePitchChange = (newPitch: number) => {
+    const rounded = Math.round(newPitch * 2) / 2;
+    setLocalPitch(rounded);
+    localPitchRef.current = rounded;
+    audioEngine.setSoundPitch(sound.id, rounded);
+    if (window.soundboardAPI?.sendIpcCommand) {
+      window.soundboardAPI.sendIpcCommand('sync-sound-pitch-live', { soundId: sound.id, pitch: rounded });
+    }
+
+    if (pitchDebounceRef.current) clearTimeout(pitchDebounceRef.current);
+    pitchDebounceRef.current = setTimeout(() => {
+      const latest = soundRef.current;
+      if (!latest) return;
+      onUpdateSound({
+        ...latest,
+        volume: localVolumeRef.current,
+        speed: localSpeedRef.current,
+        pitch: localPitchRef.current,
+      });
+    }, 150);
+  };
+
+  const formatPitchLabel = (p: number) => {
+    if (Math.abs(p) < 0.01) return '0 st';
+    const num = Number.isInteger(p) ? String(p) : p.toFixed(1);
+    return `${p > 0 ? '+' : ''}${num} st`;
   };
 
   return (
@@ -271,7 +321,7 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
         </button>
       )}
 
-      {/* Sliders: Volume & Speed */}
+      {/* Sliders: Volume, Speed & Pitch */}
       <div className="space-y-1.5">
         <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">
           <Volume2 size={13} className="text-zinc-400 shrink-0" />
@@ -285,9 +335,18 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
             onChange={(val) => handleVolumeChange(val)}
             className="flex-1"
           />
-          <span className="font-mono text-[11px] font-medium text-zinc-200 w-9 text-right tabular-nums">
+          <button
+            type="button"
+            onClick={() => handleVolumeChange(100)}
+            title="Click to reset to 100%"
+            className={`font-mono text-[11px] font-medium w-11 text-right tabular-nums px-1 py-0.5 -mr-1 rounded-md transition-colors cursor-pointer ${
+              localVolume !== 100
+                ? 'text-white hover:bg-white/[0.1]'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+            }`}
+          >
             {localVolume}%
-          </span>
+          </button>
         </div>
 
         <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">
@@ -302,9 +361,44 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
             onChange={(val) => handleSpeedChange(val)}
             className="flex-1"
           />
-          <span className="font-mono text-[11px] font-medium text-zinc-200 w-9 text-right tabular-nums">
+          <button
+            type="button"
+            onClick={() => handleSpeedChange(1.0)}
+            title="Click to reset to 1.00x"
+            className={`font-mono text-[11px] font-medium w-11 text-right tabular-nums px-1 py-0.5 -mr-1 rounded-md transition-colors cursor-pointer ${
+              Math.abs(localSpeed - 1.0) > 0.001
+                ? 'text-white hover:bg-white/[0.1]'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+            }`}
+          >
             {localSpeed.toFixed(2)}x
-          </span>
+          </button>
+        </div>
+
+        <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">
+          <AudioWaveform size={13} className="text-zinc-400 shrink-0" />
+          <span className="text-[11.5px] font-normal text-zinc-400 w-11">Pitch</span>
+          <Slider
+            min={-12}
+            max={12}
+            step={0.5}
+            value={localPitch}
+            fillColor="rgba(255, 255, 255, 0.88)"
+            onChange={(val) => handlePitchChange(val)}
+            className="flex-1"
+          />
+          <button
+            type="button"
+            onClick={() => handlePitchChange(0)}
+            title="Click to reset to 0 st"
+            className={`font-mono text-[11px] font-medium w-11 text-right tabular-nums px-1 py-0.5 -mr-1 rounded-md transition-colors cursor-pointer ${
+              Math.abs(localPitch) > 0.001
+                ? 'text-white hover:bg-white/[0.1]'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+            }`}
+          >
+            {formatPitchLabel(localPitch)}
+          </button>
         </div>
       </div>
 
@@ -402,6 +496,7 @@ export const ControlPanel = React.memo(ControlPanelComponent, (prev, next) => {
     prev.sound?.thumbnail === next.sound?.thumbnail &&
     prev.sound?.volume === next.sound?.volume &&
     prev.sound?.speed === next.sound?.speed &&
+    prev.sound?.pitch === next.sound?.pitch &&
     prev.sound?.reproductionMode === next.sound?.reproductionMode &&
     prev.sound?.isFavorite === next.sound?.isFavorite &&
     prev.sound?.hotkey === next.sound?.hotkey &&

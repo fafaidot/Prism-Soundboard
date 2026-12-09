@@ -12,16 +12,23 @@ import {
   Check,
 } from 'lucide-react';
 
+export interface ClipOriginRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 interface ClipCardProps {
   clip: VideoClipItem;
   accentColor: string;
-  onClick: () => void;
+  onClick: (originRect?: ClipOriginRect) => void;
   onToggleFavorite: () => void;
   onOpenFolder: () => void;
   onCopyFile?: () => Promise<boolean>;
   onRename: (newTitle: string) => void;
   onExtractToSoundboard: () => void;
-  onTrim: () => void;
+  onTrim: (originRect?: ClipOriginRect) => void;
   onDelete: () => void;
 }
 
@@ -44,6 +51,25 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   const [titleInput, setTitleInput] = useState(clip.title);
   const [justCopied, setJustCopied] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!showMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
+        setShowMenu(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMenu(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showMenu]);
 
   useEffect(() => {
     setTitleInput(clip.title);
@@ -106,6 +132,12 @@ export const ClipCard: React.FC<ClipCardProps> = ({
     }
   };
 
+  const getCardOriginRect = (): ClipOriginRect | undefined => {
+    const r = cardRef.current?.getBoundingClientRect();
+    if (!r || r.width === 0 || r.height === 0) return undefined;
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  };
+
   const handleSaveTitle = () => {
     setIsEditingTitle(false);
     if (titleInput.trim() && titleInput !== clip.title) {
@@ -117,6 +149,7 @@ export const ClipCard: React.FC<ClipCardProps> = ({
 
   return (
     <article
+      ref={cardRef}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => {
         setIsHovered(false);
@@ -130,7 +163,7 @@ export const ClipCard: React.FC<ClipCardProps> = ({
     >
       {/* 16:9 Clean Video Preview Frame */}
       <div
-        onClick={onClick}
+        onClick={() => onClick(getCardOriginRect())}
         className="relative w-full aspect-video bg-black rounded-t-2xl cursor-pointer overflow-hidden"
       >
         <video
@@ -232,7 +265,7 @@ export const ClipCard: React.FC<ClipCardProps> = ({
             />
           ) : (
             <h3
-              onClick={onClick}
+              onClick={() => onClick(getCardOriginRect())}
               title={clip.title}
               className="text-[12.5px] font-medium text-slate-100 truncate cursor-pointer hover:text-white transition-colors leading-snug"
             >
@@ -284,7 +317,7 @@ export const ClipCard: React.FC<ClipCardProps> = ({
             type="button"
             onClick={() => {
               setShowMenu(false);
-              onTrim();
+              onTrim(getCardOriginRect());
             }}
             className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.07] hover:text-white cursor-pointer text-left"
           >

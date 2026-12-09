@@ -6,7 +6,7 @@ const net = require('net');
 const { spawn, execFile } = require('child_process');
 
 /**
- * Ombra-Style Native GPU Instant Replay Engine for Prism Soundboard
+ * Native GPU Instant Replay Engine for PRISM
  *
  * Architecture:
  *  - Native WASAPI Dual-Stream Audio Helper (bin/WasapiCapture.exe):
@@ -369,7 +369,10 @@ class ReplayEngine {
     this.captureBackend = 'wgc'; // 'wgc' | 'ddagrab' | 'gdigrab'
     this.captureWidth = 1920;
     this.captureHeight = 1080;
+    this.outputWidth = 1920;
+    this.outputHeight = 1080;
     this.captureFps = 60;
+    this.targetResolution = '1080p'; // '720p' | '1080p' | '1440p' | 'native'
 
     this.restartTimer = null;
     this.consecutiveFailures = 0;
@@ -377,12 +380,44 @@ class ReplayEngine {
     this.lastError = null;
   }
 
-  configure({ ffmpegPath, wasapiPath, wgcPath, width, height }) {
+  configure({ ffmpegPath, wasapiPath, wgcPath, width, height, fps, resolution }) {
     if (ffmpegPath) this.ffmpegPath = ffmpegPath;
     if (wasapiPath) this.wasapiPath = wasapiPath;
     if (wgcPath) this.wgcPath = wgcPath;
     if (width) this.captureWidth = width;
     if (height) this.captureHeight = height;
+    if (fps === 30 || fps === 60) this.captureFps = fps;
+    if (resolution && ['720p', '1080p', '1440p', 'native'].includes(resolution)) {
+      this.targetResolution = resolution;
+    }
+  }
+
+  setCaptureQuality({ fps, resolution } = {}) {
+    let changed = false;
+    const parsedFps = Number(fps);
+    const nextFps = parsedFps === 30 || parsedFps === 60 ? parsedFps : this.captureFps;
+    const nextRes =
+      resolution && ['720p', '1080p', '1440p', 'native'].includes(resolution)
+        ? resolution
+        : this.targetResolution;
+
+    if (nextFps !== this.captureFps) {
+      this.captureFps = nextFps;
+      changed = true;
+    }
+    if (nextRes !== this.targetResolution) {
+      this.targetResolution = nextRes;
+      changed = true;
+    }
+
+    if (changed && (this.isRunning || this.isStarting)) {
+      console.log(`[ReplayEngine] Applying new quality: ${this.targetResolution} @ ${this.captureFps}fps — restarting buffer...`);
+      this.stop();
+      setTimeout(() => {
+        this.isStopping = false;
+        this.start();
+      }, 250);
+    }
   }
 
   setDuration(seconds) {
@@ -400,14 +435,14 @@ class ReplayEngine {
       bufferBytes: this.ring.totalBytes,
       gopCount: this.ring.gops.length,
       fps: this.captureFps,
-      width: this.captureWidth,
-      height: this.captureHeight,
+      width: this.outputWidth || this.captureWidth,
+      height: this.outputHeight || this.captureHeight,
       lastError: this.lastError,
     };
   }
 
   /**
-   * Async non-blocking probe of available hardware encoders in Ombra priority order:
+   * Async non-blocking probe of available hardware encoders in priority order:
    *   NVIDIA NVENC -> AMD AMF -> Intel QSV -> CPU x264
    */
   async probeBestEncoder() {
@@ -459,7 +494,7 @@ class ReplayEngine {
 
   buildVideoInputArgs(backend) {
     if (backend === 'ddagrab') {
-      // Windows Direct3D 11 DXGI Desktop Duplication (Ombra-style GPU capture)
+      // Windows Direct3D 11 DXGI Desktop Duplication (GPU capture)
       // For NVENC/AMF/QSV/x264 compatibility across multi-GPU & virtual adapters,
       // download to NV12 cleanly (still GPU-captured via DXGI, 60fps CFR, zero GDI flicker).
       return [
@@ -560,7 +595,7 @@ class ReplayEngine {
       let wgcWidth = this.captureWidth;
       let wgcHeight = this.captureHeight;
 
-      // 1. If using Windows Graphics Capture (Ombra-style WGC + D3D11), spawn WgcCapture.exe
+      // 1. If using Windows Graphics Capture (WGC + D3D11), spawn WgcCapture.exe
       //    and wait for its READY:<W>x<H> line so FFmpeg receives exact monitor dimensions.
       if (useWgc) {
         this.wgcProc = spawn(this.wgcPath, [String(this.captureFps)], {
@@ -656,11 +691,18 @@ class ReplayEngine {
       const audioOut = hasWasapi ? ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'] : [];
       const encoderArgs = this.buildEncoderArgs(encoder);
 
-      // Scale down >1080p monitors cleanly to 1080p for crisp, low-overhead 60fps clips if needed, or keep native up to 1080p
-      const vfArgs =
-        activeWgc && wgcHeight > 1080
-          ? ['-vf', 'scale=1920:1080:flags=fast_bilinear']
-          : [];
+      // Scale monitor capture according to configured targetResolution ('720p' | '1080p' | '1440p' | 'native')
+      const resHeightMap = { '720p': 720, '1080p': 1080, '1440p': 1440 };
+      const maxTargetH = resHeightMap[this.targetResolution] || wgcHeight;
+      let vfArgs = [];
+      if (wgcHeight > maxTargetH) {
+        this.outputHeight = maxTargetH;
+        this.outputWidth = Math.round((wgcWidth * (maxTargetH / wgcHeight)) / 2) * 2;
+        vfArgs = ['-vf', `scale=-2:${maxTargetH}:flags=fast_bilinear`];
+      } else {
+        this.outputWidth = wgcWidth;
+        this.outputHeight = wgcHeight;
+      }
 
       const ffmpegArgs = [
         '-hide_banner',
@@ -793,7 +835,7 @@ class ReplayEngine {
 
       this.isRunning = true;
       console.log(
-        `[ReplayEngine] Started Ombra-style replay buffer: ${this.captureBackend} (${wgcWidth}x${wgcHeight}) -> ${encoder} @ ${this.captureFps}fps, ` +
+        `[ReplayEngine] Started replay buffer: ${this.captureBackend} (${wgcWidth}x${wgcHeight}) -> ${encoder} @ ${this.captureFps}fps, ` +
         `WASAPI dual-audio=${hasWasapi ? 'ON' : 'OFF'}, buffer=${this.ring.targetSeconds}s`
       );
       return true;
@@ -931,8 +973,8 @@ class ReplayEngine {
         isFavorite: false,
         game: game || 'Game',
         fps: this.captureFps,
-        width: this.captureWidth,
-        height: this.captureHeight,
+        width: this.outputWidth || this.captureWidth,
+        height: this.outputHeight || this.captureHeight,
       };
 
       console.log(
@@ -991,7 +1033,7 @@ class ReplayEngine {
   }
 
   /**
-   * Ombra-style fast GPU frame-exact MP4 trimming
+   * Fast GPU frame-exact MP4 trimming
    */
   async trimClip({ inputPath, outputPath, startSec, endSec }) {
     const encoder = await this.probeBestEncoder();

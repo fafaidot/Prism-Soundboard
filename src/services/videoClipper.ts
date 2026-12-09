@@ -1,4 +1,4 @@
-// Ombra-Style Native GPU Instant Replay Client
+// Native GPU Instant Replay Client
 // Delegates all screen capture (DXGI D3D11 ddagrab), WASAPI dual-stream audio (desktop + mic),
 // hardware GPU encoding (NVENC / AMF / QSV / x264), GOP-aligned bitstream ring buffering,
 // and zero-reencode MP4 remuxing to Electron's native background replayEngine.
@@ -44,7 +44,7 @@ class VideoClipper {
       const started = await window.soundboardAPI.replayStart(this.bufferDurationSeconds);
       this.isBuffering = !!started;
       if (started) {
-        console.log(`[VideoClipper] Native Ombra-style GPU replay buffer active (${this.bufferDurationSeconds}s).`);
+        console.log(`[VideoClipper] Native GPU replay buffer active (${this.bufferDurationSeconds}s).`);
       }
       return this.isBuffering;
     } catch (err) {

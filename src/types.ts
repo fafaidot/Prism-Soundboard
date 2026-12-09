@@ -44,9 +44,9 @@ export interface YouTubeSearchResult {
 export interface AudioSettings {
   inputDeviceId: string; // Real Physical Microphone (e.g. Headset Mic)
   primaryDeviceId: string; // Personal Monitor (Headphones / Speakers)
-  secondaryDeviceId: string; // Virtual Mic / Cable (e.g. Voicemod, CABLE Input)
+  secondaryDeviceId: string; // Virtual Mic / Cable (e.g. CABLE Input)
   isSecondaryEnabled: boolean;
-  isMicPassThroughEnabled: boolean; // Routes your real voice into the virtual mic like Voicemod
+  isMicPassThroughEnabled: boolean; // Routes your real voice into the virtual mic
   hearMyself: boolean; // Hear your own voice through headphones
   masterSpeakerVolume: number; // 0 - 100
   masterMicVolume: number; // 0 - 100
@@ -59,7 +59,9 @@ export interface AudioSettings {
   recordHotkey?: string; // default "F9" (Quick Microphone/System Clip Recording)
   videoClipHotkey?: string; // default "F10" (Instant Replay Video Screen Capture)
   recordDuration?: number; // default 5 (seconds, e.g. 3, 5, 10, 15, 30)
-  videoClipDuration?: number; // default 30 (seconds, e.g. 15, 30, 45, 60)
+  videoClipDuration?: number; // default 30 (seconds, e.g. 15, 30, 45, 60, 120)
+  videoClipFps?: 30 | 60; // default 60
+  videoClipResolution?: '720p' | '1080p' | '1440p' | 'native'; // default '1080p'
   recordSource?: 'all' | 'screen' | 'mic'; // 'all' = screen + mic, 'screen' = raw game/system audio only, 'mic' = voice only
   theme: string; // 'dark' | 'neutral-obsidian' | 'oled-stealth';
   accentColor: string;
@@ -80,6 +82,8 @@ export interface AudioSettings {
   remoteGuestCooldownSeconds?: number; // Spam cooldown in seconds between Friend sound triggers (default 1)
   gameAliases?: Record<string, string>; // Map detected process/app name -> custom display name (e.g. FortniteClient -> Fortnite)
   detectedGames?: string[]; // Recently detected foreground process/app names for easy aliasing
+  cardSize?: 'normal' | 'compact'; // Grid card density ('normal' | 'compact')
+  videoGroupByApp?: boolean; // Group video clips by detected app/game
 }
 
 export interface RemoteGuestPermissions {

@@ -17,12 +17,13 @@ import { PhoneRemoteModal } from './components/PhoneRemoteModal';
 import { audioEngine } from './services/audioEngine';
 import { videoClipper } from './services/videoClipper';
 import { SoundItem, AudioSettings, YouTubeSearchResult, VideoClipItem, RemoteServerStatus, PlaybackActor, ActivePlaybackEntry } from './types';
-import { ClipCard } from './components/ClipCard';
+import { ClipCard, ClipOriginRect } from './components/ClipCard';
 import { ReplayDeckBar } from './components/ReplayDeckBar';
+import { AnimatedFilterTabs } from './components/AnimatedFilterTabs';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { SortOption } from './components/CommandBar';
 import { getTheme, applyThemeToDom } from './themes';
-import { Plus, Sparkles, Download, X, ExternalLink, RefreshCw, Music, Video, Settings, ChevronDown, Check, Trash2, Smartphone, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { Plus, Sparkles, Download, X, ExternalLink, RefreshCw, Music, Video, Settings, ChevronDown, Check, Trash2, Smartphone, PanelRightClose, PanelRightOpen, LayoutGrid, Grid3x3, Layers } from 'lucide-react';
 import prismLogo from './assets/Prism.png';
 
 const DEFAULT_SETTINGS: AudioSettings = {
@@ -99,6 +100,25 @@ export const App: React.FC = () => {
   const isRecordingClipRef = useRef(false);
   const [recordSecondsLeft, setRecordSecondsLeft] = useState(0);
   const [showSortMenu, setShowSortMenu] = useState(false);
+
+  useEffect(() => {
+    if (!showSortMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || !target.closest('[data-dropdown="sort-menu"]')) {
+        setShowSortMenu(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSortMenu(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showSortMenu]);
   const [isControlPanelCollapsed, setIsControlPanelCollapsed] = useState(false);
 
   const sortLabels: Record<SortOption, string> = {
@@ -125,7 +145,9 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<'sounds' | 'clips'>('sounds');
   const [videoClips, setVideoClips] = useState<VideoClipItem[]>([]);
   const [activePlayingVideo, setActivePlayingVideo] = useState<VideoClipItem | null>(null);
+  const [videoOriginRect, setVideoOriginRect] = useState<ClipOriginRect | null>(null);
   const [openVideoInTrimMode, setOpenVideoInTrimMode] = useState(false);
+  const [collapsedClipGroups, setCollapsedClipGroups] = useState<Record<string, boolean>>({});
 
   // Automatic Startup Update Modal State
   const [startupUpdate, setStartupUpdate] = useState<any | null>(null);
@@ -416,44 +438,48 @@ export const App: React.FC = () => {
     settingsRef.current = settings;
   }, [settings]);
 
-  // Dedicated single global hotkey listener with debouncing
+  // Global hotkey listeners (main window only) + cross-window state sync (both main window & standalone overlay HUD)
   useEffect(() => {
     if (!window.soundboardAPI) return;
 
     let lastTriggerTime = 0;
     let lastSoundId = '';
 
-    const cleanupHotkeys = window.soundboardAPI.onGlobalHotkeyTriggered((soundId) => {
-      // If user is currently typing in an input or textarea inside the soundboard, do not trigger sound
-      const activeEl = document.activeElement;
-      if (
-        activeEl &&
-        (activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'TEXTAREA' ||
-          (activeEl as HTMLElement).isContentEditable)
-      ) {
-        return;
-      }
+    const cleanupHotkeys = !isStandaloneOverlay
+      ? window.soundboardAPI.onGlobalHotkeyTriggered((soundId) => {
+          // If user is currently typing in an input or textarea inside the soundboard, do not trigger sound
+          const activeEl = document.activeElement;
+          if (
+            activeEl &&
+            (activeEl.tagName === 'INPUT' ||
+              activeEl.tagName === 'TEXTAREA' ||
+              (activeEl as HTMLElement).isContentEditable)
+          ) {
+            return;
+          }
 
-      const now = Date.now();
-      if (now - lastTriggerTime < 250 && lastSoundId === soundId) {
-        return; // Debounce rapid repeat key triggers
-      }
-      lastTriggerTime = now;
-      lastSoundId = soundId;
+          const now = Date.now();
+          if (now - lastTriggerTime < 250 && lastSoundId === soundId) {
+            return; // Debounce rapid repeat key triggers
+          }
+          lastTriggerTime = now;
+          lastSoundId = soundId;
 
-      const currentList = soundsRef.current;
-      const target = currentList.find((s) => s.id === soundId);
-      if (target) {
-        triggerSoundWithActor(target, undefined, true);
-      }
-    });
+          const currentList = soundsRef.current;
+          const target = currentList.find((s) => s.id === soundId);
+          if (target) {
+            triggerSoundWithActor(target, undefined, true);
+          }
+        })
+      : () => {};
 
-    const cleanupPanic = window.soundboardAPI.onPanicHotkeyTriggered((payload) => {
-      handleStopAll(!!payload?.skipRemoteLog);
-    });
+    const cleanupPanic = !isStandaloneOverlay
+      ? window.soundboardAPI.onPanicHotkeyTriggered((payload) => {
+          handleStopAll(!!payload?.skipRemoteLog);
+        })
+      : () => {};
 
-    const cleanupRepeatLast = window.soundboardAPI.onRepeatLastHotkeyTriggered
+    const cleanupRepeatLast = !isStandaloneOverlay && window.soundboardAPI.onRepeatLastHotkeyTriggered
       ? window.soundboardAPI.onRepeatLastHotkeyTriggered(() => {
           const lastId = lastPlayedSoundIdRef.current;
           if (lastId) {
@@ -465,19 +491,19 @@ export const App: React.FC = () => {
         })
       : () => {};
 
-    const cleanupOverlay = window.soundboardAPI.onOverlayHotkeyTriggered
+    const cleanupOverlay = !isStandaloneOverlay && window.soundboardAPI.onOverlayHotkeyTriggered
       ? window.soundboardAPI.onOverlayHotkeyTriggered(() => {
           setIsOverlayOpen((prev) => !prev);
         })
       : () => {};
 
-    const cleanupRecord = window.soundboardAPI.onRecordHotkeyTriggered
+    const cleanupRecord = !isStandaloneOverlay && window.soundboardAPI.onRecordHotkeyTriggered
       ? window.soundboardAPI.onRecordHotkeyTriggered(() => {
           handleStartRecordClip();
         })
       : () => {};
 
-    const cleanupVideoClip = window.soundboardAPI.onVideoClipHotkeyTriggered
+    const cleanupVideoClip = !isStandaloneOverlay && window.soundboardAPI.onVideoClipHotkeyTriggered
       ? window.soundboardAPI.onVideoClipHotkeyTriggered(() => {
           handleTriggerVideoClip();
         })
@@ -510,9 +536,11 @@ export const App: React.FC = () => {
           if (document.body && !isStandaloneOverlay) {
             document.body.style.backgroundColor = frostedEnabled ? 'transparent' : '#090b10';
           }
-          audioEngine.updateSettings(newSettings);
-          audioEngine.setMasterSpeakerVolume(newSettings.masterSpeakerVolume ?? 100);
-          audioEngine.setMicInputVolume(newSettings.micInputVolume ?? 100);
+          if (!isStandaloneOverlay) {
+            audioEngine.updateSettings(newSettings);
+            audioEngine.setMasterSpeakerVolume(newSettings.masterSpeakerVolume ?? 100);
+            audioEngine.setMicInputVolume(newSettings.micInputVolume ?? 100);
+          }
           if (newSettings.sortBy) setSortBy(newSettings.sortBy as SortOption);
           if (newSettings.activeFilter) setActiveFilter(newSettings.activeFilter);
           if (newSettings.videoClipDuration) videoClipper.setDuration(newSettings.videoClipDuration);
@@ -532,8 +560,9 @@ export const App: React.FC = () => {
             soundsDebounceTimerRef.current = null;
           }
           pendingSoundsToPersistRef.current = newSounds;
+          soundsRef.current = newSounds;
           setSounds(newSounds);
-          if (Array.isArray(newSounds)) {
+          if (!isStandaloneOverlay && Array.isArray(newSounds)) {
             newSounds.forEach((s) => {
               if (s.hotkey) {
                 window.soundboardAPI?.registerGlobalHotkey(s.hotkey, s.id);
@@ -570,31 +599,38 @@ export const App: React.FC = () => {
 
     const cleanupLiveVolumeSync = window.soundboardAPI.onIpcCommand
       ? window.soundboardAPI.onIpcCommand('live-sound-volume-updated', ({ soundId, volume }: { soundId: string; volume: number }) => {
-          audioEngine.setSoundVolume(soundId, volume);
+          if (!isStandaloneOverlay) audioEngine.setSoundVolume(soundId, volume);
           setSounds((prev) => prev.map((s) => (s.id === soundId ? { ...s, volume } : s)));
         })
       : () => {};
 
     const cleanupLiveSpeedSync = window.soundboardAPI.onIpcCommand
       ? window.soundboardAPI.onIpcCommand('live-sound-speed-updated', ({ soundId, speed }: { soundId: string; speed: number }) => {
-          audioEngine.setSoundSpeed(soundId, speed);
+          if (!isStandaloneOverlay) audioEngine.setSoundSpeed(soundId, speed);
           setSounds((prev) => prev.map((s) => (s.id === soundId ? { ...s, speed } : s)));
         })
       : () => {};
 
-    const cleanupLiveSeek = window.soundboardAPI.onIpcCommand
+    const cleanupLivePitchSync = window.soundboardAPI.onIpcCommand
+      ? window.soundboardAPI.onIpcCommand('live-sound-pitch-updated', ({ soundId, pitch }: { soundId: string; pitch: number }) => {
+          if (!isStandaloneOverlay) audioEngine.setSoundPitch(soundId, pitch);
+          setSounds((prev) => prev.map((s) => (s.id === soundId ? { ...s, pitch } : s)));
+        })
+      : () => {};
+
+    const cleanupLiveSeek = !isStandaloneOverlay && window.soundboardAPI.onIpcCommand
       ? window.soundboardAPI.onIpcCommand('live-seek-sound', ({ soundId, progress }: { soundId: string; progress: number }) => {
           audioEngine.seekSound(soundId, progress);
         })
       : () => {};
 
-    const cleanupLiveSkip = window.soundboardAPI.onIpcCommand
+    const cleanupLiveSkip = !isStandaloneOverlay && window.soundboardAPI.onIpcCommand
       ? window.soundboardAPI.onIpcCommand('live-skip-sound', ({ soundId, deltaSeconds }: { soundId: string; deltaSeconds: number }) => {
           audioEngine.skipSound(soundId, deltaSeconds);
         })
       : () => {};
 
-    const cleanupLiveTogglePause = window.soundboardAPI.onIpcCommand
+    const cleanupLiveTogglePause = !isStandaloneOverlay && window.soundboardAPI.onIpcCommand
       ? window.soundboardAPI.onIpcCommand('live-toggle-pause-sound', (soundId: string) => {
           audioEngine.togglePlayPauseSound(soundId);
           const updatedPausedIds = audioEngine.getPausedSoundIds();
@@ -656,7 +692,16 @@ export const App: React.FC = () => {
         })
       : () => {};
 
+    const cleanupClipSavedSfx = window.soundboardAPI.onIpcCommand
+      ? window.soundboardAPI.onIpcCommand('clip-saved-sfx', (kind: 'video' | 'audio') => {
+          if (!isStandaloneOverlay) {
+            audioEngine.playClipSavedSfx(kind === 'audio' ? 'audio' : 'video');
+          }
+        })
+      : () => {};
+
     return () => {
+      cleanupClipSavedSfx();
       cleanupVideoClipsSync();
       cleanupDeletedSync();
       cleanupTriggerClip();
@@ -676,6 +721,7 @@ export const App: React.FC = () => {
       cleanupRemoteStatus();
       cleanupLiveVolumeSync();
       cleanupLiveSpeedSync();
+      cleanupLivePitchSync();
       cleanupLiveSeek();
       cleanupLiveSkip();
       cleanupLiveTogglePause();
@@ -755,9 +801,11 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [listeningSoundId]);
 
-  // Window-level keydown listener for Stop All shortcut (guaranteed to work inside app even with no sounds playing)
+  // Window-level keydown listener for Stop All shortcut (web fallback only; in Electron, GlobalKeyHook handles it once per press)
   useEffect(() => {
+    if (window.soundboardAPI || isStandaloneOverlay) return;
     const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       // Do not trigger if user is actively typing in text inputs or textareas
       const activeEl = document.activeElement;
       if (
@@ -798,6 +846,7 @@ export const App: React.FC = () => {
   const pendingSoundsToPersistRef = useRef<SoundItem[] | null>(null);
 
   const updateAndSaveSounds = (updated: SoundItem[], immediate = false) => {
+    soundsRef.current = updated;
     setSounds(updated);
     pendingSoundsToPersistRef.current = updated;
 
@@ -835,11 +884,12 @@ export const App: React.FC = () => {
 
   // Handle single sound update
   const handleUpdateSound = (updatedItem: SoundItem) => {
-    const newSounds = sounds.map((s) => (s.id === updatedItem.id ? updatedItem : s));
+    const currentSounds = soundsRef.current;
+    const newSounds = currentSounds.map((s) => (s.id === updatedItem.id ? updatedItem : s));
     updateAndSaveSounds(newSounds);
 
     // If hotkey was changed, update OS registry
-    const old = sounds.find((s) => s.id === updatedItem.id);
+    const old = currentSounds.find((s) => s.id === updatedItem.id);
     if (old && old.hotkey !== updatedItem.hotkey && window.soundboardAPI) {
       if (old.hotkey) window.soundboardAPI.unregisterGlobalHotkey(old.hotkey);
       if (updatedItem.hotkey) window.soundboardAPI.registerGlobalHotkey(updatedItem.hotkey, updatedItem.id);
@@ -1036,7 +1086,7 @@ export const App: React.FC = () => {
     }
   };
 
-  // Medal-like Screen/Game Video Clip Trigger (uses ref so global hotkeys always get latest duration)
+  // Instant Screen/Game Video Clip Trigger (uses ref so global hotkeys always get latest duration)
   const handleTriggerVideoClip = async (): Promise<boolean> => {
     try {
       const dur = settingsRef.current?.videoClipDuration || 30;
@@ -1330,8 +1380,12 @@ export const App: React.FC = () => {
 
   // Filtered and Sorted game video clips
   const filteredClips = useMemo(() => {
-    let result = videoClips.filter((c) => {
-      const matchSearch = c.title.toLowerCase().includes(searchQuery.toLowerCase());
+    const q = searchQuery.trim().toLowerCase();
+    const result = videoClips.filter((c) => {
+      const matchSearch =
+        !q ||
+        c.title.toLowerCase().includes(q) ||
+        (c.game && c.game.toLowerCase().includes(q));
       const matchFilter = activeFilter === 'favorites' ? !!c.isFavorite : true;
       return matchSearch && matchFilter;
     });
@@ -1352,6 +1406,35 @@ export const App: React.FC = () => {
     });
   }, [videoClips, searchQuery, activeFilter, sortBy]);
 
+  const groupedClips = useMemo(() => {
+    const map = new Map<string, { appName: string; clips: VideoClipItem[]; latestDate: number }>();
+    for (const clip of filteredClips) {
+      const appName = (clip.game || '').trim() || 'Other';
+      const existing = map.get(appName);
+      if (existing) {
+        existing.clips.push(clip);
+        if ((clip.dateAdded || 0) > existing.latestDate) {
+          existing.latestDate = clip.dateAdded || 0;
+        }
+      } else {
+        map.set(appName, { appName, clips: [clip], latestDate: clip.dateAdded || 0 });
+      }
+    }
+    const groups = Array.from(map.values());
+    if (sortBy === 'alphabetical') {
+      groups.sort((a, b) => {
+        if (a.appName === 'Other') return 1;
+        if (b.appName === 'Other') return -1;
+        return a.appName.localeCompare(b.appName);
+      });
+    } else if (sortBy === 'oldest') {
+      groups.sort((a, b) => a.latestDate - b.latestDate);
+    } else {
+      groups.sort((a, b) => b.latestDate - a.latestDate);
+    }
+    return groups;
+  }, [filteredClips, sortBy]);
+
   if (isStandaloneOverlay) {
     return (
       <div className="w-screen h-screen overflow-hidden bg-transparent flex items-center justify-center p-0 m-0">
@@ -1362,6 +1445,13 @@ export const App: React.FC = () => {
           accentColor={currentTheme.accent}
           sounds={sounds}
           videoClips={videoClips}
+          cardSize={settings.cardSize}
+          onToggleCardSize={() =>
+            handleSaveSettings({
+              ...settings,
+              cardSize: settings.cardSize === 'compact' ? 'normal' : 'compact',
+            })
+          }
           onVideoClipsChange={setVideoClips}
           onSoundAdded={(newSound) => {
             setSounds((prev) => [newSound, ...prev]);
@@ -1484,7 +1574,7 @@ export const App: React.FC = () => {
           }
         }
       }}
-      style={{ backgroundColor: '#0b0b0d' }}
+      style={{ backgroundColor: '#060608' }}
       className="app-shell-root flex flex-col h-screen w-screen overflow-hidden text-white transition-colors duration-200"
     >
       {/* 36px TitleBar */}
@@ -1613,56 +1703,71 @@ export const App: React.FC = () => {
             >
               <main className="flex-1 overflow-y-auto px-6 pt-5 pb-36 select-none">
                 {activeView === 'clips' ? (
-                  /* Video Library & Ombra-Style Replay Deck (scales cleanly across 1080p / 1440p / ultrawide) */
+                  /* Video Library & Instant Replay Deck (scales cleanly across 1080p / 1440p / ultrawide) */
                   <div key="clips-view" className="w-full prism-view-enter">
-                    {/* Live Hardware Replay Deck Bar */}
-                    <ReplayDeckBar
-                      durationSeconds={settings.videoClipDuration || 30}
-                      hotkey={settings.videoClipHotkey || 'F10'}
-                      onChangeDuration={(dur) => {
-                        videoClipper.setDuration(dur);
-                        handleSaveSettings({ ...settings, videoClipDuration: dur });
-                      }}
-                      onSaveClip={handleTriggerVideoClip}
-                    />
-
-                    {/* Filter & Sort Row */}
+                    {/* Filter, Replay Status & Sort Row */}
                     <div className="flex items-center justify-between gap-3 mb-5">
-                      <div
-                        className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
-                        role="tablist"
-                        aria-label="Video filters"
-                      >
-                        {(
-                          [
-                            { id: 'all', label: 'All' },
-                            { id: 'favorites', label: 'Favorites' },
-                          ] as const
-                        ).map((tab) => {
-                          const isActive = activeFilter === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              role="tab"
-                              aria-selected={isActive}
-                              onClick={() => {
-                                setActiveFilter(tab.id);
-                                handleSaveSettings({ ...settings, activeFilter: tab.id });
-                              }}
-                              className={`h-7 px-3 rounded-[20px] text-[12px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                                isActive
-                                  ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
-                                  : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div className="relative">
+                      <AnimatedFilterTabs
+                        ariaLabel="Video filters"
+                        tabs={[
+                          { id: 'all', label: 'All' },
+                          { id: 'favorites', label: 'Favorites' },
+                        ]}
+                        activeId={activeFilter === 'favorites' ? 'favorites' : 'all'}
+                        onChange={(id) => {
+                          setActiveFilter(id);
+                          handleSaveSettings({ ...settings, activeFilter: id });
+                        }}
+                      />
+                      <div className="flex items-center gap-2.5">
+                        <ReplayDeckBar
+                          durationSeconds={settings.videoClipDuration || 30}
+                          hotkey={settings.videoClipHotkey || 'F10'}
+                          onChangeDuration={(dur) => {
+                            videoClipper.setDuration(dur);
+                            handleSaveSettings({ ...settings, videoClipDuration: dur });
+                          }}
+                          onSaveClip={handleTriggerVideoClip}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSaveSettings({
+                              ...settings,
+                              videoGroupByApp: !settings.videoGroupByApp,
+                            })
+                          }
+                          title={settings.videoGroupByApp ? 'Show flat grid' : 'Group clips by app'}
+                          aria-pressed={!!settings.videoGroupByApp}
+                          className={`h-7.5 px-2.5 rounded-[20px] border flex items-center gap-1.5 text-[11.5px] font-medium transition-all duration-150 active:scale-95 cursor-pointer ${
+                            settings.videoGroupByApp
+                              ? 'bg-[#1c1c23] border-white/[0.18] text-white'
+                              : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          <Layers size={12.5} />
+                          <span>By app</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSaveSettings({
+                              ...settings,
+                              cardSize: settings.cardSize === 'compact' ? 'normal' : 'compact',
+                            })
+                          }
+                          title={settings.cardSize === 'compact' ? 'Switch to standard cards' : 'Switch to smaller cards'}
+                          aria-label={settings.cardSize === 'compact' ? 'Switch to standard cards' : 'Switch to smaller cards'}
+                          className={`h-7.5 px-2.5 rounded-[20px] border flex items-center gap-1.5 text-[11.5px] font-medium transition-all duration-150 active:scale-95 cursor-pointer ${
+                            settings.cardSize === 'compact'
+                              ? 'bg-[#1c1c23] border-white/[0.18] text-white'
+                              : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {settings.cardSize === 'compact' ? <Grid3x3 size={12.5} /> : <LayoutGrid size={12.5} />}
+                          <span>{settings.cardSize === 'compact' ? 'Small' : 'Normal'}</span>
+                        </button>
+                        <div data-dropdown="sort-menu" className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
                             className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] active:scale-95 flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-all duration-150"
@@ -1711,69 +1816,123 @@ export const App: React.FC = () => {
                           </p>
                         </div>
                       </div>
-                    ) : (
-                      /* Responsive Media Grid (scales cleanly from 1080p to 1440p/4K) */
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5">
-                        {filteredClips.map((clip) => (
-                          <ClipCard
-                            key={clip.id}
-                            clip={clip}
-                            accentColor={settings.accentColor}
-                            onClick={() => {
-                              setOpenVideoInTrimMode(false);
-                              setActivePlayingVideo(clip);
-                            }}
-                            onToggleFavorite={async () => {
-                              if (window.soundboardAPI?.toggleFavoriteVideoClip) {
-                                await window.soundboardAPI.toggleFavoriteVideoClip(clip.id);
+                    ) : (() => {
+                      const clipGridClass =
+                        settings.cardSize === 'compact'
+                          ? 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5'
+                          : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5';
+
+                      const renderClipCard = (clip: VideoClipItem) => (
+                        <ClipCard
+                          key={clip.id}
+                          clip={clip}
+                          accentColor={settings.accentColor}
+                          onClick={(rect) => {
+                            setOpenVideoInTrimMode(false);
+                            setVideoOriginRect(rect ?? null);
+                            setActivePlayingVideo(clip);
+                          }}
+                          onToggleFavorite={async () => {
+                            if (window.soundboardAPI?.toggleFavoriteVideoClip) {
+                              await window.soundboardAPI.toggleFavoriteVideoClip(clip.id);
+                            }
+                            setVideoClips((prev) =>
+                              prev.map((c) => (c.id === clip.id ? { ...c, isFavorite: !c.isFavorite } : c))
+                            );
+                          }}
+                          onOpenFolder={() => {
+                            if (window.soundboardAPI?.showItemInFolder) {
+                              window.soundboardAPI.showItemInFolder(clip.filePath);
+                            }
+                          }}
+                          onCopyFile={async () => {
+                            if (window.soundboardAPI?.copyFileToClipboard) {
+                              return await window.soundboardAPI.copyFileToClipboard(clip.filePath);
+                            }
+                            return false;
+                          }}
+                          onRename={async (newTitle) => {
+                            if (window.soundboardAPI?.renameVideoClip) {
+                              await window.soundboardAPI.renameVideoClip(clip.id, newTitle);
+                            }
+                            setVideoClips((prev) =>
+                              prev.map((c) => (c.id === clip.id ? { ...c, title: newTitle } : c))
+                            );
+                          }}
+                          onExtractToSoundboard={async () => {
+                            if (window.soundboardAPI?.extractAudioFromVideoClip) {
+                              const newSound = await window.soundboardAPI.extractAudioFromVideoClip(clip);
+                              if (newSound) {
+                                setSounds((prev) => [newSound, ...prev]);
+                                setActiveView('sounds');
+                                setSelectedSoundId(newSound.id);
                               }
-                              setVideoClips((prev) =>
-                                prev.map((c) => (c.id === clip.id ? { ...c, isFavorite: !c.isFavorite } : c))
+                            }
+                          }}
+                          onTrim={(rect) => {
+                            setOpenVideoInTrimMode(true);
+                            setVideoOriginRect(rect ?? null);
+                            setActivePlayingVideo(clip);
+                          }}
+                          onDelete={async () => {
+                            if (window.soundboardAPI?.deleteVideoClip) {
+                              await window.soundboardAPI.deleteVideoClip(clip.id);
+                            }
+                            setVideoClips((prev) => prev.filter((c) => c.id !== clip.id));
+                          }}
+                        />
+                      );
+
+                      if (settings.videoGroupByApp) {
+                        return (
+                          <div className="space-y-6">
+                            {groupedClips.map((group) => {
+                              const isCollapsed = !!collapsedClipGroups[group.appName];
+                              return (
+                                <section key={group.appName} className="space-y-3">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCollapsedClipGroups((prev) => ({
+                                        ...prev,
+                                        [group.appName]: !prev[group.appName],
+                                      }))
+                                    }
+                                    className="w-full flex items-center gap-2.5 group/hdr cursor-pointer text-left"
+                                  >
+                                    <ChevronDown
+                                      size={14}
+                                      className={`text-zinc-500 group-hover/hdr:text-zinc-200 transition-transform duration-200 shrink-0 ${
+                                        isCollapsed ? '-rotate-90' : ''
+                                      }`}
+                                    />
+                                    <span className="text-[13px] font-semibold text-zinc-100 group-hover/hdr:text-white transition-colors">
+                                      {group.appName}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full bg-[#141418] border border-white/[0.07] text-[10.5px] font-mono text-zinc-400 tabular-nums">
+                                      {group.clips.length}
+                                    </span>
+                                    <span className="flex-1 h-px bg-white/[0.06] ml-1" />
+                                  </button>
+                                  {!isCollapsed && (
+                                    <div className={clipGridClass}>
+                                      {group.clips.map(renderClipCard)}
+                                    </div>
+                                  )}
+                                </section>
                               );
-                            }}
-                            onOpenFolder={() => {
-                              if (window.soundboardAPI?.showItemInFolder) {
-                                window.soundboardAPI.showItemInFolder(clip.filePath);
-                              }
-                            }}
-                            onCopyFile={async () => {
-                              if (window.soundboardAPI?.copyFileToClipboard) {
-                                return await window.soundboardAPI.copyFileToClipboard(clip.filePath);
-                              }
-                              return false;
-                            }}
-                            onRename={async (newTitle) => {
-                              if (window.soundboardAPI?.renameVideoClip) {
-                                await window.soundboardAPI.renameVideoClip(clip.id, newTitle);
-                              }
-                              setVideoClips((prev) =>
-                                prev.map((c) => (c.id === clip.id ? { ...c, title: newTitle } : c))
-                              );
-                            }}
-                            onExtractToSoundboard={async () => {
-                              if (window.soundboardAPI?.extractAudioFromVideoClip) {
-                                const newSound = await window.soundboardAPI.extractAudioFromVideoClip(clip);
-                                if (newSound) {
-                                  setSounds((prev) => [newSound, ...prev]);
-                                  setActiveView('sounds');
-                                  setSelectedSoundId(newSound.id);
-                                }
-                              }
-                            }}
-                            onTrim={() => {
-                              setOpenVideoInTrimMode(true);
-                              setActivePlayingVideo(clip);
-                            }}
-                            onDelete={async () => {
-                              if (window.soundboardAPI?.deleteVideoClip) {
-                                await window.soundboardAPI.deleteVideoClip(clip.id);
-                              }
-                              setVideoClips((prev) => prev.filter((c) => c.id !== clip.id));
-                            }}
-                          />
-                        ))}
-                      </div>
-                    )}
+                            })}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        /* Responsive Media Grid (scales cleanly from 1080p to 1440p/4K) */
+                        <div className={clipGridClass}>
+                          {filteredClips.map(renderClipCard)}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : (
                   /* Sounds Library: Unified Filter + Sort Row & Single Recently-Added Grid */
@@ -1781,51 +1940,30 @@ export const App: React.FC = () => {
                     {/* Unified Filter Row (All / Favorites / Clips / Audio / YouTube / Trash) + Sort on the same row */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <div
-                          className="flex items-center gap-0.5 bg-[#0d0d10] p-1 rounded-[20px] border border-white/[0.075]"
-                          role="tablist"
-                          aria-label="Sound filters"
-                        >
-                          {(
-                            [
-                              { id: 'all', label: 'All' },
-                              { id: 'favorites', label: 'Favorites' },
-                              { id: 'clips', label: 'Clips' },
-                              { id: 'audio', label: 'Audio' },
-                              { id: 'youtube', label: 'YouTube' },
-                            ] as const
-                          ).map((tab) => {
-                            const isActive = activeFilter === tab.id;
-                            return (
-                              <button
-                                key={tab.id}
-                                type="button"
-                                role="tab"
-                                aria-selected={isActive}
-                                onClick={() => {
-                                  setActiveFilter(tab.id);
-                                  handleSaveSettings({ ...settings, activeFilter: tab.id });
-                                }}
-                                className={`h-7 px-3 rounded-[20px] text-[12px] border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                                  isActive
-                                    ? 'bg-[#1c1c23] border-white/[0.15] text-white font-medium'
-                                    : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
-                                }`}
-                              >
-                                {tab.label}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <AnimatedFilterTabs
+                          ariaLabel="Sound filters"
+                          tabs={[
+                            { id: 'all', label: 'All' },
+                            { id: 'favorites', label: 'Favorites' },
+                            { id: 'clips', label: 'Clips' },
+                            { id: 'audio', label: 'Audio' },
+                            { id: 'youtube', label: 'YouTube' },
+                          ]}
+                          activeId={activeFilter}
+                          onChange={(id) => {
+                            setActiveFilter(id);
+                            handleSaveSettings({ ...settings, activeFilter: id });
+                          }}
+                        />
 
                         <button
                           type="button"
                           onClick={() => setIsRestoreModalOpen(true)}
-                          className="h-9 px-3 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] text-[12px] text-zinc-400 hover:text-white flex items-center gap-2 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                          className="group h-9 px-3 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] active:scale-95 text-[12px] text-zinc-400 hover:text-white flex items-center gap-2 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
                         >
                           <span>Trash</span>
                           {deletedSounds.length > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-[20px] bg-[#1a1a22] border border-white/[0.08] text-zinc-200 font-mono text-[10px] leading-none tabular-nums">
+                            <span className="px-1.5 py-0.5 rounded-[20px] bg-[#1a1a22] group-hover:bg-[#24242f] border border-white/[0.08] text-zinc-200 font-mono text-[10px] leading-none tabular-nums transition-all duration-200 group-hover:scale-105">
                               {deletedSounds.length}
                             </span>
                           )}
@@ -1833,7 +1971,26 @@ export const App: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSaveSettings({
+                              ...settings,
+                              cardSize: settings.cardSize === 'compact' ? 'normal' : 'compact',
+                            })
+                          }
+                          title={settings.cardSize === 'compact' ? 'Switch to standard cards' : 'Switch to smaller cards'}
+                          aria-label={settings.cardSize === 'compact' ? 'Switch to standard cards' : 'Switch to smaller cards'}
+                          className={`h-7.5 px-2.5 rounded-[20px] border flex items-center gap-1.5 text-[11.5px] font-medium transition-all duration-150 active:scale-95 cursor-pointer ${
+                            settings.cardSize === 'compact'
+                              ? 'bg-[#1c1c23] border-white/[0.18] text-white'
+                              : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {settings.cardSize === 'compact' ? <Grid3x3 size={12.5} /> : <LayoutGrid size={12.5} />}
+                          <span>{settings.cardSize === 'compact' ? 'Small' : 'Normal'}</span>
+                        </button>
+                        <div data-dropdown="sort-menu" className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
                             className="h-7.5 px-2.5 rounded-[20px] bg-[#0e0e12] hover:bg-[#16161b] border border-white/[0.075] hover:border-white/[0.14] active:scale-95 flex items-center gap-1.5 text-zinc-300 hover:text-white text-[11.5px] font-medium transition-all duration-150"
@@ -1885,11 +2042,18 @@ export const App: React.FC = () => {
 
                     {/* Unified Grid — All Sound & Waveform Clip Cards in Exact Sort Order */}
                     {filteredSounds.length > 0 ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 content-start auto-rows-max items-start">
+                      <div
+                        className={
+                          settings.cardSize === 'compact'
+                            ? 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-9 gap-2.5 content-start auto-rows-max items-start'
+                            : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 content-start auto-rows-max items-start'
+                        }
+                      >
                         {filteredSounds.map((sound) => (
                           <SoundCard
                             key={sound.id}
                             sound={sound}
+                            compact={settings.cardSize === 'compact'}
                             isSelected={selectedSoundId === sound.id}
                             isPlaying={activeSoundIds.includes(sound.id)}
                             playingActor={activePlaybacks.find((p) => p.soundId === sound.id) || null}
@@ -2166,6 +2330,13 @@ export const App: React.FC = () => {
           enableFrostedGlass={settings.enableFrostedGlass !== false}
           sounds={sounds}
           videoClips={videoClips}
+          cardSize={settings.cardSize}
+          onToggleCardSize={() =>
+            handleSaveSettings({
+              ...settings,
+              cardSize: settings.cardSize === 'compact' ? 'normal' : 'compact',
+            })
+          }
           onVideoClipsChange={setVideoClips}
           onSoundAdded={(newSound) => {
             setSounds((prev) => [newSound, ...prev]);
@@ -2282,7 +2453,7 @@ export const App: React.FC = () => {
                 </div>
                 <p className="text-[11px] text-theme-muted">
                   {updateProgressPercent >= 100
-                    ? 'Launching setup and restarting PRISM...'
+                    ? 'Installing update silently and restarting PRISM...'
                     : 'The app will close and update automatically when finished.'}
                 </p>
               </div>
@@ -2357,8 +2528,10 @@ export const App: React.FC = () => {
           clip={activePlayingVideo}
           accentColor={settings.accentColor}
           initialTrimMode={openVideoInTrimMode}
+          originRect={videoOriginRect}
           onClose={() => {
             setActivePlayingVideo(null);
+            setVideoOriginRect(null);
             setOpenVideoInTrimMode(false);
           }}
           onOpenFolder={() => {

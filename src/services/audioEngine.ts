@@ -12,6 +12,8 @@ interface ActivePlayback {
   trimEnd?: number;
   muteVoice?: boolean;
   isPaused?: boolean;
+  speed: number;
+  pitch: number;
 }
 
 class AudioEngine {
@@ -63,9 +65,8 @@ class AudioEngine {
   }
   private soundsMasterGainNode: GainNode | null = null;
 
-  // Unified Virtual Cable Mix Destination (Physical Voice + Soundboard Sounds)
+  // Dedicated Virtual Cable Sound Mix Destination (Soundboard Sounds ONLY — voice goes directly via cableVoiceSourceNode to prevent double-voice echo)
   private cableMixDestination: MediaStreamAudioDestinationNode | null = null;
-  private voiceToCableGain: GainNode | null = null;
 
   // Continuous Rolling Circular Buffer for Clipping the Last N Seconds (Microphone & Computer Sounds)
   private bufferSampleRate: number = 48000;
@@ -322,6 +323,42 @@ class AudioEngine {
     });
   }
 
+  private applyPlaybackRateAndPitch(
+    audioEl: HTMLAudioElement,
+    speed: number,
+    pitch: number,
+    isLiveUpdate = false
+  ) {
+    const clampedSpeed = Math.max(0.25, Math.min(2.0, Number.isFinite(speed) ? speed : 1.0));
+    const clampedPitch = Math.max(-12, Math.min(12, Number.isFinite(pitch) ? pitch : 0));
+    const el = audioEl as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    const nextPreservesPitch = Math.abs(clampedPitch) < 0.01;
+    const prevPreservesPitch = el.preservesPitch ?? el.webkitPreservesPitch ?? true;
+    const targetRate = nextPreservesPitch
+      ? clampedSpeed
+      : Math.max(0.25, Math.min(4.0, clampedSpeed * Math.pow(2, clampedPitch / 12)));
+
+    el.preservesPitch = nextPreservesPitch;
+    el.webkitPreservesPitch = nextPreservesPitch;
+    audioEl.defaultPlaybackRate = targetRate;
+    audioEl.playbackRate = targetRate;
+
+    // Chromium's MediaElementAudioSourceNode buffers audio in AudioRendererImpl;
+    // when preservesPitch flips while playing, a same-position seek flushes the
+    // algorithm immediately so the pitch/speed change is audible right away.
+    if (isLiveUpdate && !audioEl.paused && audioEl.readyState >= 2) {
+      if (prevPreservesPitch !== nextPreservesPitch) {
+        try {
+          const t = audioEl.currentTime;
+          audioEl.currentTime = t;
+        } catch (_) {}
+      }
+    }
+  }
+
   // Live Sound Speed / Playback Rate Control (Immediate real-time adjustment while playing!)
   public setSoundSpeed(soundId: string, speed: number) {
     const playbacks = this.activePlaybacks.get(soundId);
@@ -329,8 +366,24 @@ class AudioEngine {
     const clampedSpeed = Math.max(0.25, Math.min(2.0, speed));
     playbacks.forEach((p) => {
       try {
+        p.speed = clampedSpeed;
         if (p.audioEl) {
-          p.audioEl.playbackRate = clampedSpeed;
+          this.applyPlaybackRateAndPitch(p.audioEl, p.speed, p.pitch, true);
+        }
+      } catch (e) {}
+    });
+  }
+
+  // Live Sound Pitch Control in semitones (-12 to +12)
+  public setSoundPitch(soundId: string, pitch: number) {
+    const playbacks = this.activePlaybacks.get(soundId);
+    if (!playbacks) return;
+    const clampedPitch = Math.max(-12, Math.min(12, pitch));
+    playbacks.forEach((p) => {
+      try {
+        p.pitch = clampedPitch;
+        if (p.audioEl) {
+          this.applyPlaybackRateAndPitch(p.audioEl, p.speed, p.pitch, true);
         }
       } catch (e) {}
     });
@@ -377,14 +430,11 @@ class AudioEngine {
     if (!this.ctx) return;
     const vol = Math.max(0, Math.min(2.0, volume / 100));
 
-    // A) Voice into Virtual Cable (Discord/Games)
+    // A) Voice into Virtual Cable (Discord/Games — single direct path via cableCtx)
     const shouldVoicePass =
       this.settings.isMicPassThroughEnabled !== false &&
       !this.isLoopbackPrevented &&
       !this.isVoiceMutedBySound;
-    if (this.voiceToCableGain) {
-      this.voiceToCableGain.gain.setValueAtTime(shouldVoicePass ? vol : 0.0, this.ctx.currentTime);
-    }
     if (this.cableVoiceGainNode && this.cableCtx) {
       const targetCableVol = shouldVoicePass ? vol : 0.0;
       this.cableVoiceGainNode.gain.setValueAtTime(targetCableVol, this.cableCtx.currentTime);
@@ -547,15 +597,6 @@ class AudioEngine {
       const monitorVol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
       this.monitorGainNode.gain.setValueAtTime(isHearMyself ? monitorVol : 0.0, ctx.currentTime);
 
-      // Voice-to-Cable Gain Node (Physical Voice into Virtual Cable mix for Discord/Games)
-      if (!this.voiceToCableGain) {
-        this.voiceToCableGain = ctx.createGain();
-        this.voiceToCableGain.connect(this.cableMixDestination);
-      }
-      const projectionVol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
-      const shouldVoicePass = this.settings.isMicPassThroughEnabled && !this.isLoopbackPrevented && !this.isVoiceMutedBySound;
-      this.voiceToCableGain.gain.setValueAtTime(shouldVoicePass ? projectionVol : 0.0, ctx.currentTime);
-
       // 6. Acquire Physical Hardware Microphone Stream (Strictly real hardware, never virtual CABLE Output)
       if (this.micStream) {
         this.micStream.getTracks().forEach((t) => t.stop());
@@ -642,11 +683,8 @@ class AudioEngine {
       ) {
         console.warn('[Prism Audio Engine] Anti-loop: Physical mic is a virtual device. Voice-to-cable link muted.');
         this.isLoopbackPrevented = true;
-        this.voiceToCableGain.gain.setValueAtTime(0, ctx.currentTime);
       } else {
         this.isLoopbackPrevented = false;
-        const vol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
-        this.voiceToCableGain.gain.setValueAtTime(this.settings.isMicPassThroughEnabled ? vol : 0.0, ctx.currentTime);
       }
 
       // 7. Connect Physical Mic into Web Audio Graph
@@ -673,19 +711,23 @@ class AudioEngine {
       // Mic Master Gain routes to:
       // a) Headphone Monitor (Hear Myself -> ONLY audible when hearMyself is ON!)
       this.micMasterGain.connect(this.monitorGainNode);
-      // b) Virtual Cable Output (Physical Voice to Discord/Games -> NOT to headphones!)
-      this.micMasterGain.connect(this.voiceToCableGain);
 
-      // c) Continuous Rolling Buffer for Clipping the Last 3s/5s/10s etc. (Zero Soundboard Bleed)
+      // b) Continuous Rolling Buffer for Clipping the Last 3s/5s/10s etc. (Zero Soundboard Bleed)
       await this.rebuildClipBuffer(ctx);
 
-      // 8. Connect Physical Mic DIRECTLY into Dedicated CABLE Input AudioContext
+      // 8. Connect Physical Mic DIRECTLY into Dedicated CABLE Input AudioContext (single low-latency path — no duplicate voice via cableMixDestination)
       if (this.cableCtx && (this.cableCtx as any).sinkId === cableDeviceId) {
         if (this.cableVoiceSourceNode) {
           try {
             this.cableVoiceSourceNode.disconnect();
           } catch (e) {}
           this.cableVoiceSourceNode = null;
+        }
+        if (this.cableVoiceGainNode) {
+          try {
+            this.cableVoiceGainNode.disconnect();
+          } catch (e) {}
+          this.cableVoiceGainNode = null;
         }
         try {
           this.cableVoiceSourceNode = this.cableCtx.createMediaStreamSource(this.micStream);
@@ -1166,7 +1208,9 @@ class AudioEngine {
     if (audioSrc.startsWith('http://') || audioSrc.startsWith('https://')) {
       audioEl.crossOrigin = 'anonymous';
     }
-    audioEl.playbackRate = sound.speed || 1.0;
+    const initialSpeed = sound.speed ?? 1.0;
+    const initialPitch = sound.pitch ?? 0;
+    this.applyPlaybackRateAndPitch(audioEl, initialSpeed, initialPitch);
     audioEl.loop = forceLoop || options.loop || false;
 
     if (sound.trimStart && sound.trimStart > 0) {
@@ -1248,11 +1292,17 @@ class AudioEngine {
       trimEnd: sound.trimEnd || 0,
       muteVoice: !!options.muteVoice,
       isPaused: false,
+      speed: initialSpeed,
+      pitch: initialPitch,
     };
 
     const existing = this.activePlaybacks.get(sound.id) || [];
     existing.push(playback);
     this.activePlaybacks.set(sound.id, existing);
+
+    audioEl.addEventListener('loadedmetadata', () => {
+      this.applyPlaybackRateAndPitch(audioEl, playback.speed, playback.pitch, false);
+    });
 
     // Immediately notify UI that a sound playback was triggered!
     this.notify();
@@ -1261,6 +1311,8 @@ class AudioEngine {
       console.warn('Audio playback error:', e);
       onEnded();
     });
+
+    this.applyPlaybackRateAndPitch(audioEl, playback.speed, playback.pitch, false);
 
     if (options.muteVoice) {
       this.checkVoiceMuteState();
@@ -1302,9 +1354,6 @@ class AudioEngine {
       !this.isVoiceMutedBySound;
     const vol = Math.max(0, Math.min(2.0, (this.settings.micInputVolume ?? 100) / 100));
 
-    if (this.voiceToCableGain && this.ctx) {
-      this.voiceToCableGain.gain.setValueAtTime(shouldPass ? vol : 0.0, this.ctx.currentTime);
-    }
     if (this.cableVoiceGainNode && this.cableCtx) {
       const targetVol = shouldPass ? vol : 0.0;
       this.cableVoiceGainNode.gain.setValueAtTime(targetVol, this.cableCtx.currentTime);
@@ -2211,9 +2260,76 @@ registerProcessor('rolling-clip-worklet', RollingClipWorkletProcessor);
       }
     });
   }
+
+  /**
+   * Synthesizes a clean, subtle UI chime routed strictly to local headphones/speakers
+   * (never to the virtual mic) when a video or audio clip is saved.
+   */
+  public playClipSavedSfx(kind: 'video' | 'audio' = 'video'): void {
+    try {
+      const ctx = this.getAudioContext();
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      const now = ctx.currentTime + 0.01;
+      const master = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(kind === 'video' ? 4200 : 3200, now);
+      filter.Q.setValueAtTime(0.7, now);
+
+      const spkScale = Math.max(0.15, Math.min(1.0, (this.settings.masterSpeakerVolume ?? 100) / 100));
+      master.gain.setValueAtTime((kind === 'video' ? 0.17 : 0.15) * spkScale, now);
+      master.connect(filter);
+      filter.connect(ctx.destination);
+
+      const playTone = (freq: number, startOffset: number, duration: number, harmGain: number) => {
+        const t0 = now + startOffset;
+        const osc = ctx.createOscillator();
+        const overtone = ctx.createOscillator();
+        const env = ctx.createGain();
+        const overtoneGain = ctx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(freq * 2, t0);
+        overtoneGain.gain.setValueAtTime(harmGain, t0);
+
+        env.gain.setValueAtTime(0.0001, t0);
+        env.gain.linearRampToValueAtTime(1.0, t0 + 0.009);
+        env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+
+        osc.connect(env);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(env);
+        env.connect(master);
+
+        osc.start(t0);
+        overtone.start(t0);
+        osc.stop(t0 + duration + 0.03);
+        overtone.stop(t0 + duration + 0.03);
+      };
+
+      if (kind === 'video') {
+        // Airy crystalline ascending fifth (C6 -> G6)
+        playTone(1046.5, 0.0, 0.22, 0.14);
+        playTone(1567.98, 0.075, 0.28, 0.12);
+      } else {
+        // Crisp warm ascending fourth (E5 -> A5)
+        playTone(659.25, 0.0, 0.17, 0.12);
+        playTone(880.0, 0.06, 0.22, 0.10);
+      }
+    } catch (_) {}
+  }
 }
 
-export const audioEngine = new AudioEngine();
+const existingEngine: AudioEngine | undefined =
+  typeof window !== 'undefined' ? (window as any).__prismAudioEngine : undefined;
+export const audioEngine: AudioEngine = existingEngine || new AudioEngine();
 if (typeof window !== 'undefined') {
+  (window as any).__prismAudioEngine = audioEngine;
   (window as any).audioEngine = audioEngine;
 }

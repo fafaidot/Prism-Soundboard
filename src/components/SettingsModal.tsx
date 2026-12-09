@@ -36,7 +36,7 @@ import { Slider } from './Slider';
 
 interface SettingsModalProps {
   isOpen: boolean;
-  initialTab?: 'devices' | 'voice' | 'hotkeys' | 'games' | 'theme' | 'backup' | 'updates';
+  initialTab?: 'devices' | 'voice' | 'clipping' | 'games' | 'hotkeys' | 'theme' | 'general' | 'backup' | 'updates';
   settings: AudioSettings;
   onClose: () => void;
   onSaveSettings: (settings: AudioSettings, immediate?: boolean) => void;
@@ -107,7 +107,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [recordingOverlay, setRecordingOverlay] = useState(false);
   const [recordingRecordClip, setRecordingRecordClip] = useState(false);
   const [recordingVideoClip, setRecordingVideoClip] = useState(false);
-  const [activeTab, setActiveTab] = useState<'devices' | 'voice' | 'hotkeys' | 'games' | 'theme' | 'backup' | 'updates'>('devices');
+  const [activeTab, setActiveTab] = useState<'devices' | 'voice' | 'clipping' | 'games' | 'hotkeys' | 'theme' | 'general' | 'backup' | 'updates'>('devices');
   const [newAliasRaw, setNewAliasRaw] = useState('');
   const [newAliasDisplay, setNewAliasDisplay] = useState('');
   const [micLevel, setMicLevel] = useState<number>(0);
@@ -454,7 +454,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e: any) {
       setUpdateResult({
         hasUpdate: false,
-        currentVersion: '1.7.5',
+        currentVersion: '1.7.6',
         error: e?.message || 'Failed to check updates.',
       });
     } finally {
@@ -511,21 +511,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <h2 className="text-[14px] font-black tracking-wide text-theme-primary flex items-center gap-1.5">
                   PRISM <span style={{ color: accent }}>SETTINGS</span>
                 </h2>
-                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.5</span>
+                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.6</span>
               </div>
             </div>
 
             {/* Navigation Category Groups */}
-            <nav className="space-y-5">
-              {/* Group 1: Audio & Voice */}
+            <nav className="space-y-4">
+              {/* Group 1: Audio */}
               <div className="space-y-1">
                 <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-theme-muted">
-                  Audio & Voice
+                  Audio
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('devices')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
                     activeTab === 'devices'
                       ? 'bg-white/[0.08] text-white'
                       : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
@@ -542,7 +542,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('voice')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
                     activeTab === 'voice'
                       ? 'bg-white/[0.08] text-white'
                       : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
@@ -553,36 +553,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     style={activeTab === 'voice' ? { color: accent } : undefined}
                     className="flex-shrink-0"
                   />
-                  <span>Voice & Noise Gate</span>
+                  <span>Voice &amp; Noise Gate</span>
                 </button>
               </div>
 
-              {/* Group 2: Controls */}
+              {/* Group 2: Clipping & Controls */}
               <div className="space-y-1">
                 <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-theme-muted">
-                  Controls & Keys
+                  Clipping &amp; Controls
                 </span>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('hotkeys')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
-                    activeTab === 'hotkeys'
+                  onClick={() => setActiveTab('clipping')}
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                    activeTab === 'clipping'
                       ? 'bg-white/[0.08] text-white'
                       : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
                   }`}
                 >
-                  <Sliders
+                  <Clapperboard
                     size={16}
-                    style={activeTab === 'hotkeys' ? { color: accent } : undefined}
+                    style={activeTab === 'clipping' ? { color: accent } : undefined}
                     className="flex-shrink-0"
                   />
-                  <span>Global Hotkeys</span>
+                  <span>Clipping &amp; Replay</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab('games')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
                     activeTab === 'games'
                       ? 'bg-white/[0.08] text-white'
                       : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
@@ -595,17 +595,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                   <span>Game Names</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('hotkeys')}
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                    activeTab === 'hotkeys'
+                      ? 'bg-white/[0.08] text-white'
+                      : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <Sliders
+                    size={16}
+                    style={activeTab === 'hotkeys' ? { color: accent } : undefined}
+                    className="flex-shrink-0"
+                  />
+                  <span>Global Hotkeys</span>
+                </button>
               </div>
 
-              {/* Group 3: Appearance & Style */}
+              {/* Group 3: Appearance */}
               <div className="space-y-1">
                 <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-theme-muted">
-                  Appearance & Style
+                  Appearance
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('theme')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
                     activeTab === 'theme'
                       ? 'bg-white/[0.08] text-white'
                       : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
@@ -616,19 +633,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     style={activeTab === 'theme' ? { color: accent } : undefined}
                     className="flex-shrink-0"
                   />
-                  <span>Theme & Palette</span>
+                  <span>Appearance</span>
                 </button>
               </div>
 
-              {/* Group 4: Data & Updates */}
+              {/* Group 4: System */}
               <div className="space-y-1">
                 <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-theme-muted">
-                  System & Storage
+                  System
                 </span>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('general')}
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                    activeTab === 'general'
+                      ? 'bg-white/[0.08] text-white'
+                      : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <Power
+                    size={16}
+                    style={activeTab === 'general' ? { color: accent } : undefined}
+                    className="flex-shrink-0"
+                  />
+                  <span>General &amp; Startup</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setActiveTab('backup')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
                     activeTab === 'backup'
                       ? 'bg-white/[0.08] text-white'
                       : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
@@ -639,13 +673,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     style={activeTab === 'backup' ? { color: accent } : undefined}
                     className="flex-shrink-0"
                   />
-                  <span>Backup & Storage</span>
+                  <span>Storage &amp; Backup</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab('updates')}
-                  className={`w-full px-3 py-2.5 rounded-xl text-[12.5px] font-bold flex items-center justify-between transition-all cursor-pointer ${
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-between transition-all cursor-pointer ${
                     activeTab === 'updates'
                       ? 'bg-white/[0.08] text-white'
                       : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
@@ -682,20 +716,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <h3 className="text-[15px] font-bold text-theme-primary tracking-wide">
                 {activeTab === 'devices' && 'Audio Devices & Routing'}
                 {activeTab === 'voice' && 'Microphone & Noise Gate'}
-                {activeTab === 'hotkeys' && 'Global Shortcuts & Keybindings'}
+                {activeTab === 'clipping' && 'Clipping & Video Replay'}
                 {activeTab === 'games' && 'Game Name Aliases'}
-                {activeTab === 'theme' && 'Themes & Color Palette'}
-                {activeTab === 'backup' && 'Backup, Storage & Maintenance'}
+                {activeTab === 'hotkeys' && 'Global Shortcuts & Keybindings'}
+                {activeTab === 'theme' && 'Appearance & Layout'}
+                {activeTab === 'general' && 'General & Startup Behavior'}
+                {activeTab === 'backup' && 'Storage, Backup & Maintenance'}
                 {activeTab === 'updates' && 'Application Updates'}
               </h3>
               <p className="text-[11px] text-theme-muted">
                 {activeTab === 'devices' && 'Configure physical microphones, headsets, and virtual cables'}
                 {activeTab === 'voice' && 'Real-time VU meter, sensitivity threshold, and voice projection'}
-                {activeTab === 'hotkeys' && 'Set global hotkeys for instant replay, overlay HUD, and panic stop'}
+                {activeTab === 'clipping' && 'Configure video replay quality (FPS, resolution, length) and audio clip duration'}
                 {activeTab === 'games' && 'Rename detected process names (e.g. FortniteClient → Fortnite) while still detecting them'}
-                {activeTab === 'theme' && 'Personalize UI palettes, choose dark themes, and customize accent colors'}
-                {activeTab === 'backup' && 'Manage your sounds directory, export backups, and recycle bin'}
-                {activeTab === 'updates' && 'Check for updates and automatically install the latest release'}
+                {activeTab === 'hotkeys' && 'Assign global shortcuts for clipping, overlay HUD, repeat, and stop all'}
+                {activeTab === 'theme' && 'Choose card size density, dark theme, and accent color'}
+                {activeTab === 'general' && 'Control Windows startup launch and system tray behavior'}
+                {activeTab === 'backup' && 'Manage your media storage directory, backups, and recycle bin'}
+                {activeTab === 'updates' && 'Check for updates and install the latest release'}
               </p>
             </div>
 
@@ -1024,7 +1062,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5 text-theme-primary">
                       <Clapperboard size={17} style={{ color: accent }} />
-                      <span className="text-[13.5px] font-bold">Audio Clip Shortcut (Instant Replay)</span>
+                      <span className="text-[13.5px] font-bold">Audio Clip Shortcut</span>
                     </div>
                     <button
                       type="button"
@@ -1056,48 +1094,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-[11.5px] text-theme-muted">
                     Instantly snips the last {localSettings.recordDuration || 5} seconds of audio directly into your soundboard.
                   </p>
-
-                  <div className="grid grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <label className="block text-[11px] font-bold uppercase tracking-wider text-theme-muted mb-1.5">
-                        Clip Buffer Length
-                      </label>
-                      <select
-                        value={localSettings.recordDuration || 5}
-                        onChange={(e) =>
-                          setLocalSettings((prev) => ({
-                            ...prev,
-                            recordDuration: parseInt(e.target.value) || 5,
-                          }))
-                        }
-                        className="w-full p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12px] text-theme-primary focus:outline-none focus:border-accent/50 cursor-pointer transition-colors"
-                      >
-                        <option value={3}>Last 3 Seconds</option>
-                        <option value={5}>Last 5 Seconds</option>
-                        <option value={10}>Last 10 Seconds</option>
-                        <option value={15}>Last 15 Seconds</option>
-                        <option value={30}>Last 30 Seconds</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold uppercase tracking-wider text-theme-muted mb-1.5">
-                        Recording Source
-                      </label>
-                      <div className="w-full p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12px] text-theme-primary flex items-center justify-between">
-                        <span className="font-semibold text-theme-primary">Screen + Mic Combined</span>
-                        <span className="text-[11px] text-accent font-medium">Active</span>
-                      </div>
-                    </div>
-                  </div>
                 </div>
 
                 {/* Screen Video Clipping Shortcut */}
-                <div className="py-5 first:pt-0 last:pb-0 space-y-3.5">
+                <div className="py-5 first:pt-0 last:pb-0 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5 text-theme-primary">
                       <Video size={17} style={{ color: accent }} />
-                      <span className="text-[13.5px] font-bold">Screen Video Clip Shortcut (Medal-like)</span>
+                      <span className="text-[13.5px] font-bold">Screen Video Clip Shortcut</span>
                     </div>
                     <button
                       type="button"
@@ -1129,29 +1133,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-[11.5px] text-theme-muted">
                     Captures the last {localSettings.videoClipDuration || 30} seconds of screen and game video into your Videos library.
                   </p>
-
-                  <div className="w-1/2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-theme-muted mb-1.5">
-                      Video Clip Duration
-                    </label>
-                    <select
-                      value={localSettings.videoClipDuration || 30}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10) || 30;
-                        setLocalSettings((prev) => ({
-                          ...prev,
-                          videoClipDuration: val,
-                        }));
-                        videoClipper.setDuration(val);
-                      }}
-                      className="w-full p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12px] text-theme-primary focus:outline-none focus:border-accent/50 cursor-pointer transition-colors"
-                    >
-                      <option value={15}>Last 15 Seconds</option>
-                      <option value={30}>Last 30 Seconds</option>
-                      <option value={45}>Last 45 Seconds</option>
-                      <option value={60}>Last 60 Seconds</option>
-                    </select>
-                  </div>
                 </div>
 
                 {/* Stop All Panic Hotkey */}
@@ -1270,12 +1251,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Pops up the interactive soundboard HUD directly over full-screen games without alt-tabbing.
                   </p>
                 </div>
+              </div>
+            )}
 
+            {/* TAB: GENERAL & STARTUP */}
+            {activeTab === 'general' && (
+              <div className="divide-y divide-white/[0.07] animate-in fade-in duration-100">
                 {/* Startup & System Tray Behavior */}
-                <div className="py-5 first:pt-0 last:pb-0 space-y-4">
+                <div className="pb-5 space-y-4">
                   <div className="flex items-center gap-2.5 text-theme-primary">
                     <Power size={17} style={{ color: accent }} />
-                    <span className="text-[13.5px] font-bold">Startup & Background Behavior</span>
+                    <span className="text-[13.5px] font-bold">Startup &amp; Background Behavior</span>
                   </div>
 
                   {/* Option: Start on Boot */}
@@ -1327,6 +1313,125 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(checked) => setLocalSettings({ ...localSettings, minimizeToTray: checked })}
                       accent={accent}
                     />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB: CLIPPING & VIDEO REPLAY */}
+            {activeTab === 'clipping' && (
+              <div className="divide-y divide-white/[0.07] animate-in fade-in duration-100">
+                {/* Video Replay Buffer Settings */}
+                <div className="pb-5 space-y-4">
+                  <div className="flex items-center gap-2.5 text-theme-primary">
+                    <Video size={17} style={{ color: accent }} />
+                    <div>
+                      <h4 className="text-[13.5px] font-bold text-theme-primary">Video Replay Buffer</h4>
+                      <p className="text-[11.5px] text-theme-muted mt-0.5">
+                        Configure length, resolution, and frame rate for instant gameplay clips ({localSettings.videoClipHotkey || 'F10'}).
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-theme-muted mb-1.5">
+                        Buffer Length
+                      </label>
+                      <select
+                        value={localSettings.videoClipDuration || 30}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value, 10) || 30;
+                          setLocalSettings((prev) => ({
+                            ...prev,
+                            videoClipDuration: val,
+                          }));
+                          videoClipper.setDuration(val);
+                        }}
+                        className="w-full p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12px] text-theme-primary focus:outline-none focus:border-accent/50 cursor-pointer transition-colors"
+                      >
+                        <option value={15}>Last 15 Seconds</option>
+                        <option value={30}>Last 30 Seconds</option>
+                        <option value={45}>Last 45 Seconds</option>
+                        <option value={60}>Last 60 Seconds</option>
+                        <option value={120}>Last 2 Minutes</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-theme-muted mb-1.5">
+                        Resolution
+                      </label>
+                      <select
+                        value={localSettings.videoClipResolution || '1080p'}
+                        onChange={(e) =>
+                          setLocalSettings((prev) => ({
+                            ...prev,
+                            videoClipResolution: e.target.value as '720p' | '1080p' | '1440p' | 'native',
+                          }))
+                        }
+                        className="w-full p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12px] text-theme-primary focus:outline-none focus:border-accent/50 cursor-pointer transition-colors"
+                      >
+                        <option value="720p">720p (HD)</option>
+                        <option value="1080p">1080p (Full HD)</option>
+                        <option value="1440p">1440p (QHD)</option>
+                        <option value="native">Native (Monitor)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-theme-muted mb-1.5">
+                        Frame Rate
+                      </label>
+                      <select
+                        value={localSettings.videoClipFps || 60}
+                        onChange={(e) =>
+                          setLocalSettings((prev) => ({
+                            ...prev,
+                            videoClipFps: (parseInt(e.target.value, 10) === 30 ? 30 : 60) as 30 | 60,
+                          }))
+                        }
+                        className="w-full p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12px] text-theme-primary focus:outline-none focus:border-accent/50 cursor-pointer transition-colors"
+                      >
+                        <option value={30}>30 FPS (Lighter)</option>
+                        <option value={60}>60 FPS (Smooth)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Audio Clipping Settings */}
+                <div className="pt-5 space-y-4">
+                  <div className="flex items-center gap-2.5 text-theme-primary">
+                    <Clapperboard size={17} style={{ color: accent }} />
+                    <div>
+                      <h4 className="text-[13.5px] font-bold text-theme-primary">Audio Clipping</h4>
+                      <p className="text-[11.5px] text-theme-muted mt-0.5">
+                        Choose how many seconds of voice chat and desktop audio are snipped onto your board ({localSettings.recordHotkey || 'F9'}).
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="max-w-xs">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-theme-muted mb-1.5">
+                      Audio Clip Length
+                    </label>
+                    <select
+                      value={localSettings.recordDuration || 5}
+                      onChange={(e) =>
+                        setLocalSettings((prev) => ({
+                          ...prev,
+                          recordDuration: parseInt(e.target.value, 10) || 5,
+                        }))
+                      }
+                      className="w-full p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12px] text-theme-primary focus:outline-none focus:border-accent/50 cursor-pointer transition-colors"
+                    >
+                      <option value={3}>Last 3 Seconds</option>
+                      <option value={5}>Last 5 Seconds</option>
+                      <option value={10}>Last 10 Seconds</option>
+                      <option value={15}>Last 15 Seconds</option>
+                      <option value={30}>Last 30 Seconds</option>
+                    </select>
                   </div>
                 </div>
               </div>
@@ -1498,8 +1603,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* TAB: THEMES & COLOR PALETTES */}
             {activeTab === 'theme' && (
               <div className="divide-y divide-white/[0.07] animate-in fade-in duration-100">
-                {/* Themes Grid */}
+                {/* Card Size / Density */}
                 <div className="pb-5 space-y-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h4 className="text-[13.5px] font-bold text-theme-primary">Card Size</h4>
+                      <p className="text-[11.5px] text-theme-muted mt-0.5">
+                        Show more sound and video cards per row with a compact grid layout.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 bg-white/[0.04] p-1 rounded-xl border border-white/[0.08] shrink-0">
+                      {(['normal', 'compact'] as const).map((sz) => {
+                        const active = (localSettings.cardSize || 'normal') === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setLocalSettings((prev) => ({ ...prev, cardSize: sz }))}
+                            className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-all cursor-pointer ${
+                              active
+                                ? 'bg-accent text-accent-contrast'
+                                : 'text-theme-secondary hover:text-theme-primary'
+                            }`}
+                          >
+                            {sz === 'normal' ? 'Normal' : 'Small'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Themes Grid */}
+                <div className="py-5 space-y-3">
                   <div className="flex items-center justify-between">
                     <h4 className="text-[13.5px] font-bold text-theme-primary">
                       Active Theme
@@ -1911,7 +2047,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <h4 className="text-[14px] font-bold text-theme-primary flex items-center gap-2">
                           <span>PRISM</span>
-                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.5</span>
+                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.6</span>
                         </h4>
                         <p className="text-[11.5px] text-theme-muted">
                           Direct GitHub releases update channel (fafaidot/Prism-Soundboard)
@@ -1994,7 +2130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </div>
                               <p className="text-[11px] text-theme-muted">
                                 {downloadProgressPercent >= 100
-                                  ? 'Launching installer and updating PRISM...'
+                                  ? 'Installing update silently and restarting PRISM...'
                                   : 'Downloading directly in background — the installer will launch automatically.'}
                               </p>
                             </div>
@@ -2067,23 +2203,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
 
-                {/* GitHub Repository Settings Card */}
+                {/* Links */}
                 <div className="py-5 first:pt-0 last:pb-0 space-y-3">
-                  <h4 className="text-[13px] font-bold text-theme-primary">GitHub Repository Source</h4>
-                  <p className="text-[11.5px] text-theme-muted">
-                    Target repository used to query GitHub Releases for new updates
-                  </p>
+                  <h4 className="text-[13px] font-bold text-theme-primary">Links</h4>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = 'https://fafaidot.github.io/Prism-Soundboard/';
+                        if (window.soundboardAPI?.openExternal) {
+                          window.soundboardAPI.openExternal(url);
+                        } else {
+                          window.open(url, '_blank');
+                        }
+                      }}
+                      className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] hover:border-white/[0.18] text-[12px] font-semibold text-theme-primary flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <img src={prismLogo} alt="" className="w-4 h-4 object-contain pointer-events-none" />
+                      <span>Website</span>
+                      <ExternalLink size={12} className="text-theme-muted" />
+                    </button>
 
-                  <div className="pt-1">
-                    <input
-                      type="text"
-                      disabled
-                      value="fafaidot/Prism-Soundboard"
-                      className="w-full max-w-md px-3.5 py-2.5 bg-white/[0.04] border border-white/[0.1] rounded-xl text-[12.5px] text-accent font-mono focus:outline-none cursor-default"
-                    />
-                    <p className="text-[10.5px] text-theme-muted mt-1.5">
-                      Target repository: <code className="text-theme-primary/80">fafaidot/Prism-Soundboard</code>.
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = 'https://github.com/fafaidot/Prism-Soundboard';
+                        if (window.soundboardAPI?.openExternal) {
+                          window.soundboardAPI.openExternal(url);
+                        } else {
+                          window.open(url, '_blank');
+                        }
+                      }}
+                      className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] hover:border-white/[0.18] text-[12px] font-semibold text-theme-primary flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        width="15"
+                        height="15"
+                        fill="currentColor"
+                        aria-hidden="true"
+                        className="text-theme-primary shrink-0"
+                      >
+                        <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+                      </svg>
+                      <span>GitHub</span>
+                      <ExternalLink size={12} className="text-theme-muted" />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -2093,7 +2258,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Clean Footer Bar */}
           <footer className="h-16 px-8 border-t border-white/[0.08] flex items-center justify-between frosted-modal-chrome bg-white/[0.025] shrink-0">
             <div className="flex items-center gap-2 text-[11.5px] text-theme-muted">
-              <span>PRISM v1.7.5</span>
+              <span>PRISM v1.7.6</span>
               <span>•</span>
               <button
                 type="button"

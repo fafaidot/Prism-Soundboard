@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
 class GlobalKeyHook {
+    private static readonly HashSet<int> _heldVkCodes = new HashSet<int>();
     private const int WH_KEYBOARD_LL = 13;
     private const int WM_KEYDOWN = 0x0100;
     private const int WM_KEYUP = 0x0101;
@@ -178,8 +180,12 @@ class GlobalKeyHook {
 
                             string fullKey = sb.ToString();
                             if (isDown) {
-                                SafeWriteLine("KEY_DOWN:" + fullKey);
+                                // Strictly suppress OS key-repeat while key is held down; must release before firing again
+                                if (_heldVkCodes.Add(vk)) {
+                                    SafeWriteLine("KEY_DOWN:" + fullKey);
+                                }
                             } else {
+                                _heldVkCodes.Remove(vk);
                                 SafeWriteLine("KEY_UP:" + fullKey);
                                 if (fullKey != key) {
                                     SafeWriteLine("KEY_UP:" + key);

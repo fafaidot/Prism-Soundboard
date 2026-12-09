@@ -301,6 +301,7 @@ function createOverlayWindow() {
 
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   overlayWindow.setVisibleOnAllWorkspaces(true);
+  disableWin11WindowBorder(overlayWindow);
 
   const isDev = process.env.NODE_ENV === 'development';
   const hasDevServer = process.env.VITE_DEV_SERVER_URL;
@@ -360,9 +361,6 @@ function handleHookKeyDown(rawKey) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('panic-hotkey-triggered');
     }
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('panic-hotkey-triggered');
-    }
     return;
   }
 
@@ -391,7 +389,7 @@ function handleHookKeyDown(rawKey) {
     return;
   }
 
-  // Check screen video clip hotkey (Medal-like instant replay clip)
+  // Check screen video clip hotkey (instant replay clip)
   if (videoClipHotkey && norm === normalizeKey(videoClipHotkey)) {
     console.log('[GlobalKeyHook] -> Triggering Video Clip Hotkey');
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -400,15 +398,12 @@ function handleHookKeyDown(rawKey) {
     return;
   }
 
-  // Check sound hotkey
+  // Check sound hotkey (only trigger in mainWindow which owns audioEngine; overlay stays synced via active-sounds-updated)
   const soundId = registeredHotkeys.get(norm);
   if (soundId) {
     console.log(`[GlobalKeyHook] -> Triggering Sound Hotkey '${norm}' for soundId: '${soundId}'`);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('hotkey-triggered', soundId);
-    }
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('hotkey-triggered', soundId);
     }
   }
 }
@@ -661,6 +656,30 @@ function createTray() {
   });
 }
 
+function disableWin11WindowBorder(win) {
+  if (process.platform !== 'win32' || !win || win.isDestroyed()) return;
+  try {
+    const hwndBuf = win.getNativeWindowHandle();
+    const hwnd = hwndBuf.length >= 8 ? hwndBuf.readBigUInt64LE(0).toString() : hwndBuf.readUInt32LE(0).toString();
+    const ps = [
+      'Add-Type -TypeDefinition @"',
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public class DwmBorder {',
+      '  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref uint val, int size);',
+      '}',
+      '"@',
+      `[uint32]$none = 0xFFFFFFFE`,
+      `[void][DwmBorder]::DwmSetWindowAttribute([IntPtr]${hwnd}, 34, [ref]$none, 4)`,
+    ].join('\n');
+    const encoded = Buffer.from(ps, 'utf16le').toString('base64');
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
+      windowsHide: true,
+      timeout: 3000,
+    }, () => {});
+  } catch (_) {}
+}
+
 function createWindow() {
   const windowIcon = getAppNativeIcon() || (fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined);
   mainWindow = new BrowserWindow({
@@ -689,6 +708,7 @@ function createWindow() {
       mainWindow.setIcon(windowIcon);
     } catch (_) {}
   }
+  disableWin11WindowBorder(mainWindow);
 
   // Instantly invalidate and repaint when alt-tabbing or focusing from a game
   mainWindow.on('focus', () => {
@@ -893,18 +913,21 @@ public class CoreAudioHelper {
     startVideosDirectoryWatcher();
     initRemoteServer().catch((err) => console.error('[RemoteServer] Init failed:', err));
 
-    // Configure Ombra-style native GPU replay engine
+    // Configure native GPU replay engine
     try {
       const { screen } = require('electron');
       const disp = screen.getPrimaryDisplay();
       const physW = Math.round((disp?.size?.width || 1920) * (disp?.scaleFactor || 1));
       const physH = Math.round((disp?.size?.height || 1080) * (disp?.scaleFactor || 1));
+      const savedQuality = storageManager.loadSettings() || {};
       replayEngine.configure({
         ffmpegPath: getFfmpegPath(),
         wasapiPath: getWasapiCapturePath(),
         wgcPath: getWgcCapturePath(),
         width: physW,
         height: physH,
+        fps: savedQuality.videoClipFps || 60,
+        resolution: savedQuality.videoClipResolution || '1080p',
       });
     } catch (e) {
       replayEngine.configure({
@@ -917,6 +940,11 @@ public class CoreAudioHelper {
 
   app.on('before-quit', () => {
     app.isQuitting = true;
+    if (clipToastHideTimer) clearTimeout(clipToastHideTimer);
+    if (clipToastWindow && !clipToastWindow.isDestroyed()) {
+      try { clipToastWindow.destroy(); } catch (_) {}
+      clipToastWindow = null;
+    }
     storageManager.flushSync();
   });
 
@@ -1068,6 +1096,19 @@ ipcMain.on('sync-sound-speed-live', (_event, { soundId, speed }) => {
   }
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.webContents.send('live-sound-speed-updated', { soundId, speed });
+  }
+});
+
+ipcMain.on('sync-sound-pitch-live', (_event, { soundId, pitch }) => {
+  if (Array.isArray(latestSoundsCache)) {
+    latestSoundsCache = latestSoundsCache.map((s) => (s.id === soundId ? { ...s, pitch } : s));
+    remoteServer.updateSounds(latestSoundsCache);
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('live-sound-pitch-updated', { soundId, pitch });
+  }
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('live-sound-pitch-updated', { soundId, pitch });
   }
 });
 
@@ -1442,6 +1483,15 @@ ipcMain.handle('save-settings', async (_event, settings) => {
     }
     if (settings.videoClipHotkey) {
       videoClipHotkey = settings.videoClipHotkey;
+    }
+    if (settings.videoClipDuration) {
+      replayEngine.setDuration(settings.videoClipDuration);
+    }
+    if (settings.videoClipFps || settings.videoClipResolution) {
+      replayEngine.setCaptureQuality({
+        fps: settings.videoClipFps,
+        resolution: settings.videoClipResolution,
+      });
     }
 
     // Configure Windows login auto-start (Start on Boot)
@@ -1989,7 +2039,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.5';
+    let currentVersion = '1.7.6';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -2185,25 +2235,47 @@ ipcMain.handle('download-and-install-update', async (event, downloadUrl) => {
                 });
               }
 
-              // Give Windows filesystem a brief moment to release handles, then launch installer
+              // Give Windows filesystem a brief moment to release handles, then run silent background update
               setTimeout(() => {
                 try {
-                  console.log('[Updater] Launching downloaded installer:', installerPath);
-                  const child = spawn(installerPath, [], {
-                    detached: true,
-                    stdio: 'ignore',
-                  });
+                  console.log('[Updater] Launching silent background installer:', installerPath);
+                  const currentPid = process.pid;
+                  const relaunchExe = app.isPackaged
+                    ? process.execPath
+                    : path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Prism Soundboard', 'Prism Soundboard.exe');
+
+                  const esc = (s) => String(s || '').replace(/'/g, "''");
+                  const psScript = [
+                    `try { Wait-Process -Id ${currentPid} -Timeout 15 -ErrorAction SilentlyContinue } catch {}`,
+                    `Start-Sleep -Milliseconds 500`,
+                    `$proc = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden`,
+                    `Remove-Item -LiteralPath '${esc(installerPath)}' -Force -ErrorAction SilentlyContinue`,
+                    `if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath '${esc(relaunchExe)}')) {`,
+                    `  Start-Process -FilePath '${esc(relaunchExe)}'`,
+                    `}`,
+                  ].join('\n');
+
+                  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+                  const child = spawn(
+                    'powershell.exe',
+                    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+                    {
+                      detached: true,
+                      stdio: 'ignore',
+                      windowsHide: true,
+                    }
+                  );
                   child.unref();
 
                   // Safely quit running instance (bypassing minimize-to-tray) so NSIS Setup can overwrite files cleanly
                   setTimeout(() => {
                     app.isQuitting = true;
                     app.quit();
-                  }, 600);
+                  }, 400);
 
                   resolve({ success: true });
                 } catch (spawnErr) {
-                  console.error('[Updater] Failed to execute installer:', spawnErr);
+                  console.error('[Updater] Failed to execute silent installer:', spawnErr);
                   resolve({
                     success: false,
                     error: `Failed to launch installer: ${spawnErr.message}`,
@@ -2250,7 +2322,7 @@ ipcMain.handle('save-video-clips', async (_event, clips) => {
   }
 });
 
-// Ombra-Style Native GPU Instant Replay IPC Handlers
+// Native GPU Instant Replay IPC Handlers
 ipcMain.handle('replay-start', async (_event, durationSeconds) => {
   try {
     return await replayEngine.start(durationSeconds);
@@ -2390,6 +2462,223 @@ function formatAudioClipTitle() {
   return `Clip · ${timeStr} · ${dateStr}`;
 }
 
+let clipToastWindow = null;
+let clipToastHideTimer = null;
+
+function formatToastDuration(sec) {
+  const s = Math.max(1, Math.round(Number(sec) || 5));
+  if (s >= 60 && s % 60 === 0) {
+    return `Last ${s / 60} min`;
+  }
+  if (s > 60) {
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `Last ${m}m ${rem}s`;
+  }
+  return `Last ${s}s`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showClipToast({ kind = 'video', durationSeconds = 30, subtitle = '' }) {
+  try {
+    const { screen } = require('electron');
+    const cursorPoint = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursorPoint) || screen.getPrimaryDisplay();
+    const wa = display.workArea || display.bounds;
+
+    const toastW = 330;
+    const toastH = 84;
+    const margin = 20;
+    const x = Math.round(wa.x + wa.width - toastW - margin);
+    const y = Math.round(wa.y + margin);
+
+    const heading = kind === 'audio' ? 'Audio clip saved' : 'Clip saved';
+    const durLabel = formatToastDuration(durationSeconds);
+    const subText = subtitle ? `${durLabel} · ${subtitle}` : durLabel;
+    const displayMs = 3600;
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('clip-saved-sfx', kind);
+    }
+
+    if (!clipToastWindow || clipToastWindow.isDestroyed()) {
+      clipToastWindow = new BrowserWindow({
+        width: toastW,
+        height: toastH,
+        x,
+        y,
+        frame: false,
+        transparent: true,
+        backgroundColor: '#00000000',
+        alwaysOnTop: true,
+        focusable: false,
+        skipTaskbar: true,
+        resizable: false,
+        movable: false,
+        hasShadow: false,
+        show: false,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+      clipToastWindow.setAlwaysOnTop(true, 'screen-saver');
+      clipToastWindow.setVisibleOnAllWorkspaces(true);
+      clipToastWindow.setIgnoreMouseEvents(true);
+    } else {
+      clipToastWindow.setBounds({ x, y, width: toastW, height: toastH });
+    }
+
+    const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Segoe UI", "Segoe UI Variable", sans-serif;
+    user-select: none;
+  }
+  .toast {
+    position: relative;
+    width: ${toastW - 8}px;
+    height: ${toastH - 8}px;
+    margin: 4px;
+    border-radius: 14px;
+    background: #141417;
+    border: 1px solid #26262c;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 0 16px 4px 14px;
+    overflow: hidden;
+    animation: slideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both,
+               fadeOut 260ms ease-in ${displayMs - 260}ms forwards;
+  }
+  .badge {
+    width: 42px;
+    height: 42px;
+    border-radius: 999px;
+    background: #0b0b0d;
+    border: 1px solid #232329;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .badge svg {
+    width: 24px;
+    height: 24px;
+  }
+  .meta {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #f4f4f5;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sub {
+    font-size: 12px;
+    font-weight: 500;
+    color: #a1a1aa;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bar-track {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 6px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    width: 100%;
+    border-radius: 999px;
+    background: #f4f4f5;
+    transform-origin: left center;
+    animation: drain ${displayMs - 220}ms linear 120ms forwards;
+  }
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(18px) scale(0.97); }
+    to   { opacity: 1; transform: translateX(0) scale(1); }
+  }
+  @keyframes fadeOut {
+    from { opacity: 1; transform: translateY(0); }
+    to   { opacity: 0; transform: translateY(-6px); }
+  }
+  @keyframes drain {
+    from { transform: scaleX(1); }
+    to   { transform: scaleX(0); }
+  }
+</style>
+</head>
+<body>
+  <div class="toast">
+    <div class="badge">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+        <g fill="#ffffff">
+          <polygon points="122,27.5 38,76 38,167 122,118.5" />
+          <polygon points="45,180 122,224.5 122,135.5" />
+          <polygon points="136,28.5 218,76 218,180 136,227.5" />
+        </g>
+      </svg>
+    </div>
+    <div class="meta">
+      <div class="title">${escapeHtml(heading)}</div>
+      <div class="sub">${escapeHtml(subText)}</div>
+    </div>
+    <div class="bar-track"><div class="bar-fill"></div></div>
+  </div>
+</body>
+</html>`;
+
+    clipToastWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).then(() => {
+      if (clipToastWindow && !clipToastWindow.isDestroyed()) {
+        clipToastWindow.setAlwaysOnTop(true, 'screen-saver');
+        clipToastWindow.showInactive();
+      }
+    }).catch(() => {});
+
+    if (clipToastHideTimer) clearTimeout(clipToastHideTimer);
+    clipToastHideTimer = setTimeout(() => {
+      if (clipToastWindow && !clipToastWindow.isDestroyed()) {
+        clipToastWindow.hide();
+      }
+    }, displayMs + 120);
+  } catch (err) {
+    console.warn('[ClipToast] Failed to show overlay:', err);
+  }
+}
+
 ipcMain.handle('replay-save-audio-clip', async (_event, { durationSeconds, title } = {}) => {
   try {
     ensureStorageDirectories();
@@ -2400,6 +2689,11 @@ ipcMain.handle('replay-save-audio-clip', async (_event, { durationSeconds, title
       title: effectiveTitle,
     });
     if (res.success) {
+      showClipToast({
+        kind: 'audio',
+        durationSeconds: res.duration || durationSeconds || 5,
+        subtitle: 'Soundboard',
+      });
       remoteServer.broadcastToast(`Saved audio clip: ${res.title}`, 'success');
     }
     return res;
@@ -2425,6 +2719,11 @@ ipcMain.handle('replay-save-clip', async (_event, { title, durationSeconds, game
       const updated = [res.clip, ...existingClips];
       storageManager.saveVideoClips(updated, true);
       broadcastVideoClipsUpdate(updated);
+      showClipToast({
+        kind: 'video',
+        durationSeconds: res.clip.duration || durationSeconds || 30,
+        subtitle: res.clip.game || gameName,
+      });
       remoteServer.broadcastToast(`Saved video clip: ${res.clip.title}`, 'success');
     }
     return res;
