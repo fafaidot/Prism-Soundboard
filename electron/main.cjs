@@ -2042,7 +2042,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.9';
+    let currentVersion = '1.7.10';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -2238,54 +2238,25 @@ ipcMain.handle('download-and-install-update', async (event, downloadUrl) => {
                 });
               }
 
-              // Give Windows filesystem a brief moment to release handles, then run silent background update
+              // Give Windows filesystem a brief moment to release handles, then launch installer
               setTimeout(() => {
                 try {
-                  console.log('[Updater] Launching silent background installer:', installerPath);
-                  const currentPid = process.pid;
-                  const relaunchExe = app.isPackaged
-                    ? process.execPath
-                    : path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Prism Soundboard', 'Prism Soundboard.exe');
-
-                  const esc = (s) => String(s || '').replace(/'/g, "''");
-                  const perUserExe = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Prism Soundboard', 'Prism Soundboard.exe');
-                  const perMachineExe = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Prism Soundboard', 'Prism Soundboard.exe');
-                  const psScript = [
-                    `try { Wait-Process -Id ${currentPid} -Timeout 10 -ErrorAction SilentlyContinue } catch {}`,
-                    `try { Stop-Process -Id ${currentPid} -Force -ErrorAction SilentlyContinue } catch {}`,
-                    `Start-Sleep -Milliseconds 700`,
-                    `$proc = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru`,
-                    `Remove-Item -LiteralPath '${esc(installerPath)}' -Force -ErrorAction SilentlyContinue`,
-                    `if ($proc.ExitCode -eq 0) {`,
-                    `  $targetExe = '${esc(relaunchExe)}'`,
-                    `  if (-not (Test-Path -LiteralPath $targetExe)) { $targetExe = '${esc(perUserExe)}' }`,
-                    `  if (-not (Test-Path -LiteralPath $targetExe)) { $targetExe = '${esc(perMachineExe)}' }`,
-                    `  if (Test-Path -LiteralPath $targetExe) { Start-Process -FilePath $targetExe }`,
-                    `}`,
-                  ].join('\n');
-
-                  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-                  const child = spawn(
-                    'powershell.exe',
-                    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
-                    {
-                      detached: true,
-                      stdio: 'ignore',
-                      windowsHide: true,
-                    }
-                  );
+                  console.log('[Updater] Launching downloaded installer:', installerPath);
+                  const child = spawn(installerPath, [], {
+                    detached: true,
+                    stdio: 'ignore',
+                  });
                   child.unref();
 
                   // Safely quit running instance (bypassing minimize-to-tray) so NSIS Setup can overwrite files cleanly
                   setTimeout(() => {
                     app.isQuitting = true;
                     app.quit();
-                    setTimeout(() => app.exit(0), 1500);
-                  }, 300);
+                  }, 600);
 
                   resolve({ success: true });
                 } catch (spawnErr) {
-                  console.error('[Updater] Failed to execute silent installer:', spawnErr);
+                  console.error('[Updater] Failed to execute installer:', spawnErr);
                   resolve({
                     success: false,
                     error: `Failed to launch installer: ${spawnErr.message}`,
