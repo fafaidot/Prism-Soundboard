@@ -53,6 +53,8 @@ export interface AudioSettings {
   micInputVolume: number; // 0 - 200 (Gain for your real voice)
   isNoiseGateEnabled?: boolean; // Silences background noise below threshold
   noiseGateThreshold?: number; // In dB (e.g. -39 dB)
+  voiceChangerEnabled?: boolean; // Real-time microphone voice changer
+  voicePitchSemitones?: number; // -12 to +12 semitones (0 = normal)
   panicHotkey: string; // default "Escape"
   repeatLastHotkey?: string; // default "F7" (Replay last played sound)
   overlayHotkey?: string; // default "F8" (In-game Always-On-Top Mini Overlay)

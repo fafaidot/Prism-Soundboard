@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Mic,
@@ -99,6 +99,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenClearAllModal,
 }) => {
   const [localSettings, setLocalSettings] = useState<AudioSettings>(settings);
+  const localSettingsRef = useRef<AudioSettings>(localSettings);
+  localSettingsRef.current = localSettings;
+  const voiceSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [backupMsg, setBackupMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
@@ -454,7 +457,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e: any) {
       setUpdateResult({
         hasUpdate: false,
-        currentVersion: '1.7.8',
+        currentVersion: '1.7.9',
         error: e?.message || 'Failed to check updates.',
       });
     } finally {
@@ -511,7 +514,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <h2 className="text-[14px] font-black tracking-wide text-theme-primary flex items-center gap-1.5">
                   PRISM <span style={{ color: accent }}>SETTINGS</span>
                 </h2>
-                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.8</span>
+                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.9</span>
               </div>
             </div>
 
@@ -1010,6 +1013,129 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-[11px] text-theme-muted">
                     Controls how loud your voice is projected to other players through the virtual microphone cable.
                   </p>
+                </div>
+
+                {/* Voice Changer (Pitch) */}
+                <div className="py-5 first:pt-0 last:pb-0 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-[13.5px] font-bold text-theme-primary">Voice Changer</h4>
+                      <p className="text-[11.5px] text-theme-muted">
+                        Shift your microphone pitch in real time through the virtual mic (and Hear Myself)
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = { ...localSettingsRef.current, hearMyself: !localSettingsRef.current.hearMyself };
+                          localSettingsRef.current = next;
+                          setLocalSettings(next);
+                          onSaveSettings(next, false);
+                        }}
+                        title="Preview your pitched microphone in your headphones"
+                        className={`h-7 px-2.5 rounded-[20px] border flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                          localSettings.hearMyself
+                            ? 'bg-[#1c1c23] border-white/[0.22] text-white'
+                            : 'bg-[#101014] hover:bg-[#17171d] border-white/[0.08] text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <Headphones size={12} style={localSettings.hearMyself ? { color: accent } : undefined} />
+                        <span>Hear Myself</span>
+                      </button>
+                      <ToggleSwitch
+                        checked={localSettings.voiceChangerEnabled || false}
+                        onChange={(checked) => {
+                          const next = { ...localSettingsRef.current, voiceChangerEnabled: checked };
+                          localSettingsRef.current = next;
+                          setLocalSettings(next);
+                          audioEngine.setVoiceChangerEnabled(checked);
+                          if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
+                          onSaveSettings(next, false);
+                        }}
+                        accent={accent}
+                      />
+                    </div>
+                  </div>
+
+                  {localSettings.voiceChangerEnabled && (
+                    <div className="pt-2 border-t border-theme space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[12px] font-medium text-theme-secondary">Pitch</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = { ...localSettingsRef.current, voicePitchSemitones: 0 };
+                            localSettingsRef.current = next;
+                            setLocalSettings(next);
+                            audioEngine.setVoicePitch(0);
+                            if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
+                            onSaveSettings(next, false);
+                          }}
+                          title="Click to reset to 0 st"
+                          className="font-mono text-[12px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer"
+                          style={{ color: accent }}
+                        >
+                          {(() => {
+                            const p = localSettings.voicePitchSemitones ?? 0;
+                            if (Math.abs(p) < 0.01) return '0 st';
+                            const num = Number.isInteger(p) ? String(p) : p.toFixed(1);
+                            return `${p > 0 ? '+' : ''}${num} st`;
+                          })()}
+                        </button>
+                      </div>
+
+                      <Slider
+                        min={-12}
+                        max={12}
+                        step={0.5}
+                        value={localSettings.voicePitchSemitones ?? 0}
+                        onChange={(val) => {
+                          const next = { ...localSettingsRef.current, voicePitchSemitones: val };
+                          localSettingsRef.current = next;
+                          setLocalSettings(next);
+                          audioEngine.setVoicePitch(val);
+                          if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
+                          voiceSaveTimerRef.current = setTimeout(() => {
+                            onSaveSettings(localSettingsRef.current, false);
+                          }, 150);
+                        }}
+                        fillColor={accent}
+                      />
+
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[
+                          { label: 'Deep (-5)', value: -5 },
+                          { label: 'Normal (0)', value: 0 },
+                          { label: 'High (+4)', value: 4 },
+                          { label: 'Chipmunk (+8)', value: 8 },
+                        ].map((preset) => {
+                          const active = Math.abs((localSettings.voicePitchSemitones ?? 0) - preset.value) < 0.01;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                const next = { ...localSettingsRef.current, voicePitchSemitones: preset.value };
+                                localSettingsRef.current = next;
+                                setLocalSettings(next);
+                                audioEngine.setVoicePitch(preset.value);
+                                if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
+                                onSaveSettings(next, false);
+                              }}
+                              className={`px-2.5 py-1 rounded-[20px] text-[11px] font-medium border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#1c1c23] border-white/[0.22] text-white'
+                                  : 'bg-[#101014] hover:bg-[#17171d] border-white/[0.08] text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Noise Gate */}
@@ -2047,7 +2173,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <h4 className="text-[14px] font-bold text-theme-primary flex items-center gap-2">
                           <span>PRISM</span>
-                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.8</span>
+                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.9</span>
                         </h4>
                         <p className="text-[11.5px] text-theme-muted">
                           Direct GitHub releases update channel (fafaidot/Prism-Soundboard)
@@ -2258,7 +2384,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Clean Footer Bar */}
           <footer className="h-16 px-8 border-t border-white/[0.08] flex items-center justify-between frosted-modal-chrome bg-white/[0.025] shrink-0">
             <div className="flex items-center gap-2 text-[11.5px] text-theme-muted">
-              <span>PRISM v1.7.8</span>
+              <span>PRISM v1.7.9</span>
               <span>•</span>
               <button
                 type="button"
