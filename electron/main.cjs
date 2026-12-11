@@ -265,6 +265,9 @@ function showOverlayWindow() {
     const currentSettings = storageManager.loadSettings();
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       overlayWindow.webContents.send('settings-sync', currentSettings);
+      overlayWindow.webContents.send('sounds-updated', getEffectiveSounds());
+      overlayWindow.webContents.send('video-clips-updated', storageManager.loadVideoClips());
+      overlayWindow.webContents.send('deleted-sounds-updated', storageManager.loadDeletedSounds());
     }
   } catch (e) {}
 
@@ -2039,7 +2042,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.6';
+    let currentVersion = '1.7.7';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {

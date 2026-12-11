@@ -840,7 +840,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                     if (window.soundboardAPI?.extractAudioFromVideoClip) {
                       const newSound = await window.soundboardAPI.extractAudioFromVideoClip(clip);
                       if (newSound) {
-                        setSounds((prev) => [newSound, ...prev]);
+                        setSounds((prev) => (prev.some((s) => s.id === newSound.id) ? prev : [newSound, ...prev]));
                         onSoundAdded?.(newSound);
                         setActiveHudView('sounds');
                         setSelectedSoundId(newSound.id);
@@ -1447,7 +1447,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             if (window.soundboardAPI?.extractAudioFromVideoClip) {
               const newSound = await window.soundboardAPI.extractAudioFromVideoClip(activePlayingVideo);
               if (newSound) {
-                setSounds((prev) => [newSound, ...prev]);
+                setSounds((prev) => (prev.some((s) => s.id === newSound.id) ? prev : [newSound, ...prev]));
                 onSoundAdded?.(newSound);
                 setActiveHudView('sounds');
                 setSelectedSoundId(newSound.id);
@@ -1465,7 +1465,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               });
               if (trimmed) {
                 onVideoClipsChange?.((prev) => {
-                  if (saveAsNew) return [trimmed, ...prev];
+                  if (saveAsNew) return [trimmed, ...prev.filter((c) => c.id !== trimmed.id)];
                   return prev.map((c) => (c.id === trimmed.id ? trimmed : c));
                 });
                 setActivePlayingVideo(trimmed);

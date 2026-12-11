@@ -559,11 +559,14 @@ export const App: React.FC = () => {
             clearTimeout(soundsDebounceTimerRef.current);
             soundsDebounceTimerRef.current = null;
           }
-          pendingSoundsToPersistRef.current = newSounds;
-          soundsRef.current = newSounds;
-          setSounds(newSounds);
-          if (!isStandaloneOverlay && Array.isArray(newSounds)) {
-            newSounds.forEach((s) => {
+          const deduped = Array.isArray(newSounds)
+            ? newSounds.filter((s, idx, arr) => s && arr.findIndex((x) => x.id === s.id) === idx)
+            : [];
+          pendingSoundsToPersistRef.current = deduped;
+          soundsRef.current = deduped;
+          setSounds(deduped);
+          if (!isStandaloneOverlay) {
+            deduped.forEach((s) => {
               if (s.hotkey) {
                 window.soundboardAPI?.registerGlobalHotkey(s.hotkey, s.id);
               }
@@ -1454,7 +1457,7 @@ export const App: React.FC = () => {
           }
           onVideoClipsChange={setVideoClips}
           onSoundAdded={(newSound) => {
-            setSounds((prev) => [newSound, ...prev]);
+            setSounds((prev) => (prev.some((s) => s.id === newSound.id) ? prev : [newSound, ...prev]));
             setSelectedSoundId(newSound.id);
           }}
           activeSoundIds={activeSoundIds}
@@ -1863,7 +1866,7 @@ export const App: React.FC = () => {
                             if (window.soundboardAPI?.extractAudioFromVideoClip) {
                               const newSound = await window.soundboardAPI.extractAudioFromVideoClip(clip);
                               if (newSound) {
-                                setSounds((prev) => [newSound, ...prev]);
+                                setSounds((prev) => (prev.some((s) => s.id === newSound.id) ? prev : [newSound, ...prev]));
                                 setActiveView('sounds');
                                 setSelectedSoundId(newSound.id);
                               }
@@ -2339,7 +2342,7 @@ export const App: React.FC = () => {
           }
           onVideoClipsChange={setVideoClips}
           onSoundAdded={(newSound) => {
-            setSounds((prev) => [newSound, ...prev]);
+            setSounds((prev) => (prev.some((s) => s.id === newSound.id) ? prev : [newSound, ...prev]));
             setSelectedSoundId(newSound.id);
           }}
           activeSoundIds={activeSoundIds}
@@ -2564,7 +2567,7 @@ export const App: React.FC = () => {
             if (window.soundboardAPI?.extractAudioFromVideoClip) {
               const newSound = await window.soundboardAPI.extractAudioFromVideoClip(activePlayingVideo);
               if (newSound) {
-                setSounds((prev) => [newSound, ...prev]);
+                setSounds((prev) => (prev.some((s) => s.id === newSound.id) ? prev : [newSound, ...prev]));
                 setActiveView('sounds');
                 setSelectedSoundId(newSound.id);
                 setActivePlayingVideo(null);
