@@ -2042,7 +2042,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.7';
+    let currentVersion = '1.7.8';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -2248,13 +2248,19 @@ ipcMain.handle('download-and-install-update', async (event, downloadUrl) => {
                     : path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Prism Soundboard', 'Prism Soundboard.exe');
 
                   const esc = (s) => String(s || '').replace(/'/g, "''");
+                  const perUserExe = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Prism Soundboard', 'Prism Soundboard.exe');
+                  const perMachineExe = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Prism Soundboard', 'Prism Soundboard.exe');
                   const psScript = [
-                    `try { Wait-Process -Id ${currentPid} -Timeout 15 -ErrorAction SilentlyContinue } catch {}`,
-                    `Start-Sleep -Milliseconds 500`,
-                    `$proc = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden`,
+                    `try { Wait-Process -Id ${currentPid} -Timeout 10 -ErrorAction SilentlyContinue } catch {}`,
+                    `try { Stop-Process -Id ${currentPid} -Force -ErrorAction SilentlyContinue } catch {}`,
+                    `Start-Sleep -Milliseconds 700`,
+                    `$proc = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru`,
                     `Remove-Item -LiteralPath '${esc(installerPath)}' -Force -ErrorAction SilentlyContinue`,
-                    `if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath '${esc(relaunchExe)}')) {`,
-                    `  Start-Process -FilePath '${esc(relaunchExe)}'`,
+                    `if ($proc.ExitCode -eq 0) {`,
+                    `  $targetExe = '${esc(relaunchExe)}'`,
+                    `  if (-not (Test-Path -LiteralPath $targetExe)) { $targetExe = '${esc(perUserExe)}' }`,
+                    `  if (-not (Test-Path -LiteralPath $targetExe)) { $targetExe = '${esc(perMachineExe)}' }`,
+                    `  if (Test-Path -LiteralPath $targetExe) { Start-Process -FilePath $targetExe }`,
                     `}`,
                   ].join('\n');
 
@@ -2274,7 +2280,8 @@ ipcMain.handle('download-and-install-update', async (event, downloadUrl) => {
                   setTimeout(() => {
                     app.isQuitting = true;
                     app.quit();
-                  }, 400);
+                    setTimeout(() => app.exit(0), 1500);
+                  }, 300);
 
                   resolve({ success: true });
                 } catch (spawnErr) {
