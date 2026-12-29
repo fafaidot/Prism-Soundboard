@@ -1,5 +1,6 @@
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { VideoClipItem } from '../types';
+import { toMediaUrl } from '../services/mediaUrl';
 import { ClipOriginRect } from './ClipCard';
 import {
   X,
@@ -18,6 +19,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Trash2,
+  Gamepad2,
 } from 'lucide-react';
 
 interface VideoPlayerModalProps {
@@ -30,6 +32,8 @@ interface VideoPlayerModalProps {
   onOpenFolder: () => void;
   onCopyFile?: () => Promise<boolean>;
   onRename?: (newTitle: string) => void;
+  onChangeGame?: (newGame: string) => void;
+  availableGames?: string[];
   onDelete?: () => Promise<void> | void;
   onSaveTrimmedClip?: (startSec: number, endSec: number, saveAsNew: boolean) => Promise<void>;
 }
@@ -46,6 +50,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   onOpenFolder,
   onCopyFile,
   onRename,
+  onChangeGame,
+  availableGames = [],
   onDelete,
   onSaveTrimmedClip,
 }) => {
@@ -71,6 +77,25 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [justCopiedFile, setJustCopiedFile] = useState(false);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(clip.title);
+  const [isEditingGame, setIsEditingGame] = useState(false);
+  const [gameDraft, setGameDraft] = useState(clip.game || '');
+  const gameEditorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setGameDraft(clip.game || '');
+  }, [clip.game]);
+
+  useEffect(() => {
+    if (!isEditingGame) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (gameEditorRef.current && !gameEditorRef.current.contains(e.target as Node)) {
+        setIsEditingGame(false);
+        setGameDraft(clip.game || '');
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isEditingGame, clip.game]);
 
   // Grow-from-card FLIP open/close animation
   const [backdropVisible, setBackdropVisible] = useState(false);
@@ -242,6 +267,11 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
       if (e.key === 'Escape') {
+        if (isEditingGame) {
+          setIsEditingGame(false);
+          setGameDraft(clip.game || '');
+          return;
+        }
         if (isFullscreen) {
           document.exitFullscreen().catch(() => {});
           setIsFullscreen(false);
@@ -343,6 +373,22 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     }
   };
 
+  const commitGame = (nextValue?: string) => {
+    const clean = (nextValue !== undefined ? nextValue : gameDraft).trim();
+    setIsEditingGame(false);
+    if (onChangeGame && clean !== (clip.game || '').trim()) {
+      onChangeGame(clean);
+    } else {
+      setGameDraft(clip.game || '');
+    }
+  };
+
+  const filteredGameOptions = availableGames.filter((g) => {
+    const q = gameDraft.trim().toLowerCase();
+    if (!q) return true;
+    return g.toLowerCase().includes(q);
+  });
+
   const safeDur = duration > 0 ? duration : 1;
   const playheadPct = Math.min(100, Math.max(0, (currentTime / safeDur) * 100));
   const startPct = Math.min(100, Math.max(0, (trimStart / safeDur) * 100));
@@ -382,7 +428,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         >
           <video
             ref={videoRef}
-            src={`file:///${clip.filePath.replace(/\\/g, '/')}`}
+            src={toMediaUrl(clip.filePath)}
             autoPlay
             loop
             playsInline
@@ -741,6 +787,89 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                   {clip.title}
                 </button>
               )}
+
+              {onChangeGame && (
+                <div ref={gameEditorRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGameDraft(clip.game || '');
+                      setIsEditingGame((v) => !v);
+                    }}
+                    title="Change connected app / game"
+                    className="h-6 px-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[11px] font-medium text-zinc-300 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Gamepad2 size={11} className="text-accent shrink-0" />
+                    <span className="max-w-[140px] truncate">{clip.game || 'Set app / game'}</span>
+                  </button>
+
+                  {isEditingGame && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute left-0 bottom-8 w-60 rounded-xl frosted-dropdown bg-[#0b0d12]/95 border border-white/[0.14] p-2.5 shadow-2xl z-50 flex flex-col gap-2 text-[12px]"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                        <Gamepad2 size={12} className="text-accent shrink-0" />
+                        <span>Connected app / game</span>
+                      </div>
+                      <input
+                        type="text"
+                        value={gameDraft}
+                        autoFocus
+                        placeholder="e.g. VALORANT, Desktop..."
+                        onChange={(e) => setGameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitGame();
+                          if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setIsEditingGame(false);
+                            setGameDraft(clip.game || '');
+                          }
+                        }}
+                        className="w-full bg-black/60 text-white text-[12px] px-2.5 py-1.5 rounded-lg outline-none border border-white/[0.14] focus:border-accent placeholder:text-zinc-600"
+                      />
+                      {filteredGameOptions.length > 0 && (
+                        <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1">
+                          {filteredGameOptions.slice(0, 12).map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => commitGame(g)}
+                              className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors cursor-pointer truncate max-w-full ${
+                                (clip.game || '').toLowerCase() === g.toLowerCase()
+                                  ? 'bg-white/[0.14] border-white/[0.28] text-white font-medium'
+                                  : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/[0.08] text-zinc-300 hover:text-white'
+                              }`}
+                            >
+                              {g}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsEditingGame(false);
+                            setGameDraft(clip.game || '');
+                          }}
+                          className="px-2.5 py-1 rounded-lg text-[11px] text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => commitGame()}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-accent text-accent-contrast hover:brightness-110 cursor-pointer"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {isTrimmed && (
                 <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
                   {formatTimePrecise(trimStart)} – {formatTimePrecise(trimEnd)} ({(trimEnd - trimStart).toFixed(1)}s)

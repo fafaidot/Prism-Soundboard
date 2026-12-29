@@ -36,6 +36,9 @@ const DEFAULT_SETTINGS: AudioSettings = {
   masterSpeakerVolume: 100,
   masterMicVolume: 100,
   micInputVolume: 100,
+  youtubeVolume: 100,
+  voiceClipVolume: 100,
+  localSoundVolume: 100,
   isNoiseGateEnabled: false,
   noiseGateThreshold: -39,
   panicHotkey: 'Escape',
@@ -539,7 +542,11 @@ export const App: React.FC = () => {
           if (!isStandaloneOverlay) {
             audioEngine.updateSettings(newSettings);
             audioEngine.setMasterSpeakerVolume(newSettings.masterSpeakerVolume ?? 100);
+            audioEngine.setMasterMicVolume(newSettings.masterMicVolume ?? 100);
             audioEngine.setMicInputVolume(newSettings.micInputVolume ?? 100);
+            audioEngine.setCategoryVolume('youtube', newSettings.youtubeVolume ?? 100);
+            audioEngine.setCategoryVolume('clip', newSettings.voiceClipVolume ?? 100);
+            audioEngine.setCategoryVolume('local', newSettings.localSoundVolume ?? 100);
           }
           if (newSettings.sortBy) setSortBy(newSettings.sortBy as SortOption);
           if (newSettings.activeFilter) setActiveFilter(newSettings.activeFilter);
@@ -703,7 +710,18 @@ export const App: React.FC = () => {
         })
       : () => {};
 
+    const handleNativeDrop = async (ev: Event) => {
+      if (isStandaloneOverlay) return;
+      const paths = (ev as CustomEvent<{ paths?: string[] }>).detail?.paths;
+      if (Array.isArray(paths) && paths.length > 0 && window.soundboardAPI?.importAudioFilePaths) {
+        const imported = await window.soundboardAPI.importAudioFilePaths(paths);
+        handleImportAudioItems(imported);
+      }
+    };
+    window.addEventListener('prism-native-files-dropped', handleNativeDrop);
+
     return () => {
+      window.removeEventListener('prism-native-files-dropped', handleNativeDrop);
       cleanupClipSavedSfx();
       cleanupVideoClipsSync();
       cleanupDeletedSync();
@@ -1409,6 +1427,38 @@ export const App: React.FC = () => {
     });
   }, [videoClips, searchQuery, activeFilter, sortBy]);
 
+  const availableClipGames = useMemo(() => {
+    const seen = new Map<string, string>();
+    const add = (name?: string) => {
+      const clean = (name || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) seen.set(key, clean);
+    };
+    videoClips.forEach((c) => add(c.game));
+    (settings.detectedGames || []).forEach((g) => add(g));
+    Object.values(settings.gameAliases || {}).forEach((g) => add(g));
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [videoClips, settings.detectedGames, settings.gameAliases]);
+
+  const handleUpdateVideoClipGame = async (clipId: string, newGame: string) => {
+    const cleanGame = newGame.trim();
+    if (window.soundboardAPI?.updateVideoClipGame) {
+      await window.soundboardAPI.updateVideoClipGame(clipId, cleanGame);
+    } else if (window.soundboardAPI?.saveVideoClips) {
+      const next = videoClips.map((c) =>
+        c.id === clipId ? { ...c, game: cleanGame || undefined } : c
+      );
+      await window.soundboardAPI.saveVideoClips(next);
+    }
+    setVideoClips((prev) =>
+      prev.map((c) => (c.id === clipId ? { ...c, game: cleanGame || undefined } : c))
+    );
+    setActivePlayingVideo((prev) =>
+      prev && prev.id === clipId ? { ...prev, game: cleanGame || undefined } : prev
+    );
+  };
+
   const groupedClips = useMemo(() => {
     const map = new Map<string, { appName: string; clips: VideoClipItem[]; latestDate: number }>();
     for (const clip of filteredClips) {
@@ -1464,7 +1514,11 @@ export const App: React.FC = () => {
           pausedSoundIds={pausedSoundIds}
           playbackProgressMap={playbackProgressMap}
           speakerVolume={settings.masterSpeakerVolume}
+          partyMicVolume={settings.masterMicVolume ?? 100}
           micProjectionVolume={settings.micInputVolume}
+          youtubeVolume={settings.youtubeVolume ?? 100}
+          voiceClipVolume={settings.voiceClipVolume ?? 100}
+          localSoundVolume={settings.localSoundVolume ?? 100}
           hearMyself={settings.hearMyself}
           recordDuration={settings.videoClipDuration || settings.recordDuration || 30}
           recordSource="all"
@@ -1504,10 +1558,22 @@ export const App: React.FC = () => {
             }
           }}
           onSpeakerVolumeChange={(vol) => {
-            handleSaveSettings({ ...settings, masterSpeakerVolume: vol, masterMicVolume: vol });
+            handleSaveSettings({ ...settings, masterSpeakerVolume: vol });
+          }}
+          onPartyMicVolumeChange={(vol) => {
+            handleSaveSettings({ ...settings, masterMicVolume: vol });
           }}
           onMicProjectionVolumeChange={(vol) => {
             handleSaveSettings({ ...settings, micInputVolume: vol });
+          }}
+          onYoutubeVolumeChange={(vol) => {
+            handleSaveSettings({ ...settings, youtubeVolume: vol });
+          }}
+          onVoiceClipVolumeChange={(vol) => {
+            handleSaveSettings({ ...settings, voiceClipVolume: vol });
+          }}
+          onLocalSoundVolumeChange={(vol) => {
+            handleSaveSettings({ ...settings, localSoundVolume: vol });
           }}
           onReorderSounds={(newSounds) => {
             updateAndSaveSounds(newSounds);
@@ -1751,25 +1817,6 @@ export const App: React.FC = () => {
                           <Layers size={12.5} />
                           <span>By app</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleSaveSettings({
-                              ...settings,
-                              cardSize: settings.cardSize === 'compact' ? 'normal' : 'compact',
-                            })
-                          }
-                          title={settings.cardSize === 'compact' ? 'Switch to standard cards' : 'Switch to smaller cards'}
-                          aria-label={settings.cardSize === 'compact' ? 'Switch to standard cards' : 'Switch to smaller cards'}
-                          className={`h-7.5 px-2.5 rounded-[20px] border flex items-center gap-1.5 text-[11.5px] font-medium transition-all duration-150 active:scale-95 cursor-pointer ${
-                            settings.cardSize === 'compact'
-                              ? 'bg-[#1c1c23] border-white/[0.18] text-white'
-                              : 'bg-[#0e0e12] hover:bg-[#16161b] border-white/[0.075] hover:border-white/[0.14] text-zinc-300 hover:text-white'
-                          }`}
-                        >
-                          {settings.cardSize === 'compact' ? <Grid3x3 size={12.5} /> : <LayoutGrid size={12.5} />}
-                          <span>{settings.cardSize === 'compact' ? 'Small' : 'Normal'}</span>
-                        </button>
                         <div data-dropdown="sort-menu" className="relative">
                           <button
                             onClick={() => setShowSortMenu(!showSortMenu)}
@@ -1821,9 +1868,7 @@ export const App: React.FC = () => {
                       </div>
                     ) : (() => {
                       const clipGridClass =
-                        settings.cardSize === 'compact'
-                          ? 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5'
-                          : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5';
+                        'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3';
 
                       const renderClipCard = (clip: VideoClipItem) => (
                         <ClipCard
@@ -1862,6 +1907,8 @@ export const App: React.FC = () => {
                               prev.map((c) => (c.id === clip.id ? { ...c, title: newTitle } : c))
                             );
                           }}
+                          availableGames={availableClipGames}
+                          onChangeGame={(newGame) => handleUpdateVideoClipGame(clip.id, newGame)}
                           onExtractToSoundboard={async () => {
                             if (window.soundboardAPI?.extractAudioFromVideoClip) {
                               const newSound = await window.soundboardAPI.extractAudioFromVideoClip(clip);
@@ -2111,12 +2158,32 @@ export const App: React.FC = () => {
                         speakerVolume={settings.masterSpeakerVolume}
                         onSpeakerVolumeChange={(vol) => {
                           audioEngine.setMasterSpeakerVolume(vol);
-                          handleSaveSettings({ ...settings, masterSpeakerVolume: vol, masterMicVolume: vol });
+                          handleSaveSettings({ ...settings, masterSpeakerVolume: vol });
+                        }}
+                        partyMicVolume={settings.masterMicVolume ?? 100}
+                        onPartyMicVolumeChange={(vol) => {
+                          audioEngine.setMasterMicVolume(vol);
+                          handleSaveSettings({ ...settings, masterMicVolume: vol });
                         }}
                         micProjectionVolume={settings.micInputVolume}
                         onMicProjectionVolumeChange={(vol) => {
                           audioEngine.setMicInputVolume(vol);
                           handleSaveSettings({ ...settings, micInputVolume: vol });
+                        }}
+                        youtubeVolume={settings.youtubeVolume ?? 100}
+                        onYoutubeVolumeChange={(vol) => {
+                          audioEngine.setCategoryVolume('youtube', vol);
+                          handleSaveSettings({ ...settings, youtubeVolume: vol });
+                        }}
+                        voiceClipVolume={settings.voiceClipVolume ?? 100}
+                        onVoiceClipVolumeChange={(vol) => {
+                          audioEngine.setCategoryVolume('clip', vol);
+                          handleSaveSettings({ ...settings, voiceClipVolume: vol });
+                        }}
+                        localSoundVolume={settings.localSoundVolume ?? 100}
+                        onLocalSoundVolumeChange={(vol) => {
+                          audioEngine.setCategoryVolume('local', vol);
+                          handleSaveSettings({ ...settings, localSoundVolume: vol });
                         }}
                         accentColor={settings.accentColor}
                         activeSound={playerSound}
@@ -2174,6 +2241,9 @@ export const App: React.FC = () => {
                   isPlaying={selectedSound ? activeSoundIds.includes(selectedSound.id) : false}
                   accentColor={settings.accentColor}
                   isListeningHotkey={selectedSound ? listeningSoundId === selectedSound.id : false}
+                  youtubeVolume={settings.youtubeVolume ?? 100}
+                  voiceClipVolume={settings.voiceClipVolume ?? 100}
+                  localSoundVolume={settings.localSoundVolume ?? 100}
                   onUpdateSound={handleUpdateSound}
                   onPlaySound={() => selectedSound && handlePlaySound(selectedSound)}
                   onStartListeningHotkey={() => selectedSound && setListeningSoundId(selectedSound.id)}
@@ -2274,7 +2344,11 @@ export const App: React.FC = () => {
               }
               audioEngine.updateSettings(reloadedSettings);
               audioEngine.setMasterSpeakerVolume(reloadedSettings.masterSpeakerVolume ?? 100);
+              audioEngine.setMasterMicVolume(reloadedSettings.masterMicVolume ?? 100);
               audioEngine.setMicInputVolume(reloadedSettings.micInputVolume ?? 100);
+              audioEngine.setCategoryVolume('youtube', reloadedSettings.youtubeVolume ?? 100);
+              audioEngine.setCategoryVolume('clip', reloadedSettings.voiceClipVolume ?? 100);
+              audioEngine.setCategoryVolume('local', reloadedSettings.localSoundVolume ?? 100);
               if (reloadedSettings.sortBy) setSortBy(reloadedSettings.sortBy as SortOption);
               if (reloadedSettings.activeFilter) setActiveFilter(reloadedSettings.activeFilter);
               if (reloadedSettings.videoClipDuration) {
@@ -2349,7 +2423,11 @@ export const App: React.FC = () => {
           pausedSoundIds={pausedSoundIds}
           playbackProgressMap={playbackProgressMap}
           speakerVolume={settings.masterSpeakerVolume}
+          partyMicVolume={settings.masterMicVolume ?? 100}
           micProjectionVolume={settings.micInputVolume}
+          youtubeVolume={settings.youtubeVolume ?? 100}
+          voiceClipVolume={settings.voiceClipVolume ?? 100}
+          localSoundVolume={settings.localSoundVolume ?? 100}
           hearMyself={settings.hearMyself}
           recordDuration={settings.videoClipDuration || settings.recordDuration || 30}
           recordSource="all"
@@ -2367,11 +2445,27 @@ export const App: React.FC = () => {
           onClose={() => setIsOverlayOpen(false)}
           onSpeakerVolumeChange={(vol) => {
             audioEngine.setMasterSpeakerVolume(vol);
-            handleSaveSettings({ ...settings, masterSpeakerVolume: vol, masterMicVolume: vol });
+            handleSaveSettings({ ...settings, masterSpeakerVolume: vol });
+          }}
+          onPartyMicVolumeChange={(vol) => {
+            audioEngine.setMasterMicVolume(vol);
+            handleSaveSettings({ ...settings, masterMicVolume: vol });
           }}
           onMicProjectionVolumeChange={(vol) => {
             audioEngine.setMicInputVolume(vol);
             handleSaveSettings({ ...settings, micInputVolume: vol });
+          }}
+          onYoutubeVolumeChange={(vol) => {
+            audioEngine.setCategoryVolume('youtube', vol);
+            handleSaveSettings({ ...settings, youtubeVolume: vol });
+          }}
+          onVoiceClipVolumeChange={(vol) => {
+            audioEngine.setCategoryVolume('clip', vol);
+            handleSaveSettings({ ...settings, voiceClipVolume: vol });
+          }}
+          onLocalSoundVolumeChange={(vol) => {
+            audioEngine.setCategoryVolume('local', vol);
+            handleSaveSettings({ ...settings, localSoundVolume: vol });
           }}
           onReorderSounds={(newSounds) => {
             updateAndSaveSounds(newSounds);
@@ -2557,6 +2651,8 @@ export const App: React.FC = () => {
             );
             setActivePlayingVideo((prev) => (prev ? { ...prev, title: newTitle } : null));
           }}
+          availableGames={availableClipGames}
+          onChangeGame={(newGame) => handleUpdateVideoClipGame(activePlayingVideo.id, newGame)}
           onDelete={async () => {
             if (window.soundboardAPI?.deleteVideoClip) {
               await window.soundboardAPI.deleteVideoClip(activePlayingVideo.id);

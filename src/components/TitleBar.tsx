@@ -38,6 +38,7 @@ export const TitleBar: React.FC<TitleBarProps> = () => {
 
   return (
     <header
+      data-tauri-drag-region
       onDoubleClick={handleMaximize}
       className="h-[36px] w-full bg-[#060608] text-zinc-400 flex items-center justify-between border-b border-white/[0.065] select-none drag-region z-50 pl-3 pr-0"
     >

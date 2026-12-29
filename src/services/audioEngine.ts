@@ -1,10 +1,15 @@
 import { SoundItem, AudioSettings } from '../types';
+import { toMediaUrl } from './mediaUrl';
+
+export type SoundVolumeCategory = 'youtube' | 'clip' | 'local';
 
 interface ActivePlayback {
   soundId: string;
+  category: SoundVolumeCategory;
   audioEl: HTMLAudioElement;
   sourceNode: MediaElementAudioSourceNode;
   soundGainNode: GainNode;
+  categoryGainNode: GainNode;
   toHeadphonesGain: GainNode;
   toCableGain: GainNode;
   startTime: number;
@@ -14,13 +19,6 @@ interface ActivePlayback {
   isPaused?: boolean;
   speed: number;
   pitch: number;
-}
-
-interface PitchShifterHandle {
-  input: AudioNode;
-  output: AudioNode;
-  setParams: (enabled: boolean, semitones: number) => void;
-  dispose: () => void;
 }
 
 class AudioEngine {
@@ -36,6 +34,9 @@ class AudioEngine {
     masterSpeakerVolume: 100,
     masterMicVolume: 100,
     micInputVolume: 100,
+    youtubeVolume: 100,
+    voiceClipVolume: 100,
+    localSoundVolume: 100,
     isNoiseGateEnabled: false,
     noiseGateThreshold: -39,
     panicHotkey: 'Escape',
@@ -108,10 +109,6 @@ class AudioEngine {
   private cableVoiceGainNode: GainNode | null = null;
   private cableSoundSourceNode: MediaStreamAudioSourceNode | null = null;
   private cableSoundGainNode: GainNode | null = null;
-  private cablePitchShifter: PitchShifterHandle | null = null;
-  private monitorPitchShifter: PitchShifterHandle | null = null;
-  private pitchAttachPromise: Promise<void> | null = null;
-  private pitchWorkletRegisteredContexts: WeakSet<AudioContext> = new WeakSet();
 
   private onStateChangeListeners: Set<() => void> = new Set();
   private onMicLevelListeners: Set<(level: number) => void> = new Set();
@@ -272,6 +269,10 @@ class AudioEngine {
     const prevHearMyself = this.settings.hearMyself;
     const prevMicVol = this.settings.micInputVolume;
     const prevSpkVol = this.settings.masterSpeakerVolume;
+    const prevMasterMicVol = this.settings.masterMicVolume;
+    const prevYtVol = this.settings.youtubeVolume;
+    const prevClipVol = this.settings.voiceClipVolume;
+    const prevLocalVol = this.settings.localSoundVolume;
     const prevPassThrough = this.settings.isMicPassThroughEnabled;
 
     this.settings = {
@@ -303,15 +304,22 @@ class AudioEngine {
       this.monitorGainNode.gain.setValueAtTime(isHearMyself ? vol : 0.0, ctx.currentTime);
     }
 
-    // 3. Live Master Volumes
+    // 3. Live Master Volumes (Headphones and Virtual Mic are independent)
     if (prevSpkVol !== this.settings.masterSpeakerVolume) {
       this.setMasterSpeakerVolume(this.settings.masterSpeakerVolume ?? 100);
+    }
+    if (prevMasterMicVol !== this.settings.masterMicVolume) {
       this.setMasterMicVolume(this.settings.masterMicVolume ?? 100);
     }
-
-    // 4. Live Voice Changer sync
-    this.setVoiceChangerEnabled(Boolean(this.settings.voiceChangerEnabled));
-    this.setVoicePitch(this.settings.voicePitchSemitones ?? 0);
+    if (prevYtVol !== this.settings.youtubeVolume) {
+      this.setCategoryVolume('youtube', this.settings.youtubeVolume ?? 100);
+    }
+    if (prevClipVol !== this.settings.voiceClipVolume) {
+      this.setCategoryVolume('clip', this.settings.voiceClipVolume ?? 100);
+    }
+    if (prevLocalVol !== this.settings.localSoundVolume) {
+      this.setCategoryVolume('local', this.settings.localSoundVolume ?? 100);
+    }
 
     const needsGraphSetup = !this.micStream || (newSettings.inputDeviceId && prevInput !== newSettings.inputDeviceId) || (newSettings.primaryDeviceId && prevPrimary !== newSettings.primaryDeviceId);
     if (needsGraphSetup) {
@@ -404,305 +412,9 @@ class AudioEngine {
     });
   }
 
-  // Live Master Speaker & Mic Projection Sounds Volume Control (Affects SOUNDS ONLY, real-time live adjustment)
-  private async createPitchShifter(targetCtx: AudioContext): Promise<PitchShifterHandle> {
-    const getParams = () => ({
-      enabled: Boolean(this.settings.voiceChangerEnabled),
-      semitones: Math.max(-12, Math.min(12, Number(this.settings.voicePitchSemitones ?? 0) || 0)),
-    });
-
-    // Primary Path: Real-time AudioWorkletNode (external file first, Blob URL fallback)
-    if ('audioWorklet' in targetCtx && typeof targetCtx.audioWorklet?.addModule === 'function') {
-      try {
-        if (!this.pitchWorkletRegisteredContexts.has(targetCtx)) {
-          let loaded = false;
-          try {
-            await targetCtx.audioWorklet.addModule('./voice-pitch-worklet.js');
-            loaded = true;
-          } catch (_) {
-            const processorCode = `
-              class VoicePitchWorkletProcessor extends AudioWorkletProcessor {
-                static get parameterDescriptors() {
-                  return [
-                    { name: 'pitchSemitones', defaultValue: 0, minValue: -12, maxValue: 12, automationRate: 'k-rate' },
-                    { name: 'enabled', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
-                  ];
-                }
-                constructor() {
-                  super();
-                  this.bufSize = 8192;
-                  this.bufMask = this.bufSize - 1;
-                  this.windowSize = 2048;
-                  this.minDelay = 8;
-                  this.buffers = [new Float32Array(this.bufSize), new Float32Array(this.bufSize)];
-                  this.writeIdx = 0;
-                  this.phase = 0;
-                  this.currentSemitones = 0;
-                  this.wetMix = 0;
-                }
-                readSampleCubic(buf, readPos) {
-                  const size = this.bufSize;
-                  const mask = this.bufMask;
-                  const pos = ((readPos % size) + size) % size;
-                  const i1 = Math.floor(pos);
-                  const t = pos - i1;
-                  const y0 = buf[(i1 - 1 + size) & mask];
-                  const y1 = buf[i1 & mask];
-                  const y2 = buf[(i1 + 1) & mask];
-                  const y3 = buf[(i1 + 2) & mask];
-                  const c0 = y1;
-                  const c1 = 0.5 * (y2 - y0);
-                  const c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-                  const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-                  return ((c3 * t + c2) * t + c1) * t + c0;
-                }
-                process(inputs, outputs, parameters) {
-                  const input = inputs[0];
-                  const output = outputs[0];
-                  if (!input || input.length === 0 || !output || output.length === 0) return true;
-                  const inChCount = input.length;
-                  const outChCount = output.length;
-                  const len = input[0].length;
-                  const targetEnabled = parameters.enabled[0] >= 0.5;
-                  const targetSemitones = parameters.pitchSemitones[0];
-                  const activeTarget = targetEnabled && Math.abs(targetSemitones) >= 0.01 ? 1.0 : 0.0;
-                  if (activeTarget === 0 && this.wetMix < 0.0005) {
-                    this.wetMix = 0;
-                    this.currentSemitones = targetSemitones;
-                    for (let ch = 0; ch < outChCount; ch++) {
-                      output[ch].set(input[ch < inChCount ? ch : 0]);
-                    }
-                    for (let i = 0; i < len; i++) {
-                      this.buffers[0][this.writeIdx] = input[0][i];
-                      this.buffers[1][this.writeIdx] = inChCount > 1 ? input[1][i] : input[0][i];
-                      this.writeIdx = (this.writeIdx + 1) & this.bufMask;
-                    }
-                    return true;
-                  }
-                  const processChannels = Math.min(inChCount, 2);
-                  for (let i = 0; i < len; i++) {
-                    this.currentSemitones += (targetSemitones - this.currentSemitones) * 0.0025;
-                    this.wetMix += (activeTarget - this.wetMix) * 0.004;
-                    const pitchRatio = Math.pow(2, this.currentSemitones / 12);
-                    const phaseStep = (1.0 - pitchRatio) / this.windowSize;
-                    const p1 = this.phase;
-                    const p2 = p1 >= 0.5 ? p1 - 0.5 : p1 + 0.5;
-                    const d1 = this.minDelay + p1 * this.windowSize;
-                    const d2 = this.minDelay + p2 * this.windowSize;
-                    const w1 = 0.5 * (1.0 - Math.cos(2.0 * Math.PI * p1));
-                    const w2 = 1.0 - w1;
-                    for (let ch = 0; ch < processChannels; ch++) {
-                      const dry = input[ch][i];
-                      const buf = this.buffers[ch];
-                      buf[this.writeIdx] = dry;
-                      const s1 = this.readSampleCubic(buf, this.writeIdx - d1);
-                      const s2 = this.readSampleCubic(buf, this.writeIdx - d2);
-                      output[ch][i] = dry * (1.0 - this.wetMix) + (s1 * w1 + s2 * w2) * this.wetMix;
-                    }
-                    if (processChannels === 1 && outChCount >= 2) output[1][i] = output[0][i];
-                    this.writeIdx = (this.writeIdx + 1) & this.bufMask;
-                    let nextPhase = this.phase + phaseStep;
-                    if (nextPhase >= 1.0) nextPhase -= Math.floor(nextPhase);
-                    else if (nextPhase < 0.0) nextPhase += Math.ceil(-nextPhase);
-                    this.phase = nextPhase;
-                  }
-                  return true;
-                }
-              }
-              registerProcessor('voice-pitch-worklet', VoicePitchWorkletProcessor);
-            `;
-            const blob = new Blob([processorCode], { type: 'application/javascript' });
-            const url = URL.createObjectURL(blob);
-            try {
-              await targetCtx.audioWorklet.addModule(url);
-              loaded = true;
-            } finally {
-              URL.revokeObjectURL(url);
-            }
-          }
-          if (loaded) {
-            this.pitchWorkletRegisteredContexts.add(targetCtx);
-          }
-        }
-
-        const node = new AudioWorkletNode(targetCtx, 'voice-pitch-worklet', {
-          numberOfInputs: 1,
-          numberOfOutputs: 1,
-          outputChannelCount: [2],
-        });
-
-        const setParams = (enabled: boolean, semitones: number) => {
-          try {
-            const pVal = Math.max(-12, Math.min(12, semitones));
-            node.parameters.get('enabled')?.setValueAtTime(enabled ? 1 : 0, targetCtx.currentTime);
-            node.parameters.get('pitchSemitones')?.setValueAtTime(pVal, targetCtx.currentTime);
-          } catch (_) {}
-        };
-
-        const initial = getParams();
-        setParams(initial.enabled, initial.semitones);
-
-        return {
-          input: node,
-          output: node,
-          setParams,
-          dispose: () => {
-            try {
-              node.disconnect();
-            } catch (_) {}
-          },
-        };
-      } catch (err) {
-        console.warn('[Prism Audio Engine] AudioWorklet pitch shifter failed, using ScriptProcessor fallback:', err);
-      }
-    }
-
-    // Guaranteed Fallback: ScriptProcessorNode (same dual-tap cubic Hann granular shifter)
-    const proc = targetCtx.createScriptProcessor(1024, 1, 2);
-    const bufSize = 8192;
-    const bufMask = bufSize - 1;
-    const windowSize = 2048;
-    const minDelay = 8;
-    const buf = new Float32Array(bufSize);
-    let writeIdx = 0;
-    let phase = 0;
-    let currentSemitones = getParams().semitones;
-    let wetMix = getParams().enabled && Math.abs(currentSemitones) >= 0.01 ? 1.0 : 0.0;
-    let targetEnabled = getParams().enabled;
-    let targetSemitones = getParams().semitones;
-
-    const readCubic = (readPos: number) => {
-      const pos = ((readPos % bufSize) + bufSize) % bufSize;
-      const i1 = Math.floor(pos);
-      const t = pos - i1;
-      const y0 = buf[(i1 - 1 + bufSize) & bufMask];
-      const y1 = buf[i1 & bufMask];
-      const y2 = buf[(i1 + 1) & bufMask];
-      const y3 = buf[(i1 + 2) & bufMask];
-      const c0 = y1;
-      const c1 = 0.5 * (y2 - y0);
-      const c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-      const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-      return ((c3 * t + c2) * t + c1) * t + c0;
-    };
-
-    proc.onaudioprocess = (ev) => {
-      const input = ev.inputBuffer.getChannelData(0);
-      const outL = ev.outputBuffer.getChannelData(0);
-      const outR = ev.outputBuffer.numberOfChannels > 1 ? ev.outputBuffer.getChannelData(1) : null;
-      const len = input.length;
-      const activeTarget = targetEnabled && Math.abs(targetSemitones) >= 0.01 ? 1.0 : 0.0;
-
-      if (activeTarget === 0 && wetMix < 0.0005) {
-        wetMix = 0;
-        currentSemitones = targetSemitones;
-        outL.set(input);
-        if (outR) outR.set(input);
-        for (let i = 0; i < len; i++) {
-          buf[writeIdx] = input[i];
-          writeIdx = (writeIdx + 1) & bufMask;
-        }
-        return;
-      }
-
-      for (let i = 0; i < len; i++) {
-        currentSemitones += (targetSemitones - currentSemitones) * 0.0025;
-        wetMix += (activeTarget - wetMix) * 0.004;
-
-        const pitchRatio = Math.pow(2, currentSemitones / 12);
-        const phaseStep = (1.0 - pitchRatio) / windowSize;
-        const p1 = phase;
-        const p2 = p1 >= 0.5 ? p1 - 0.5 : p1 + 0.5;
-        const d1 = minDelay + p1 * windowSize;
-        const d2 = minDelay + p2 * windowSize;
-        const w1 = 0.5 * (1.0 - Math.cos(2.0 * Math.PI * p1));
-        const w2 = 1.0 - w1;
-
-        const dry = input[i];
-        buf[writeIdx] = dry;
-        const s1 = readCubic(writeIdx - d1);
-        const s2 = readCubic(writeIdx - d2);
-        const sample = dry * (1.0 - wetMix) + (s1 * w1 + s2 * w2) * wetMix;
-        outL[i] = sample;
-        if (outR) outR[i] = sample;
-
-        writeIdx = (writeIdx + 1) & bufMask;
-        let nextPhase = phase + phaseStep;
-        if (nextPhase >= 1.0) nextPhase -= Math.floor(nextPhase);
-        else if (nextPhase < 0.0) nextPhase += Math.ceil(-nextPhase);
-        phase = nextPhase;
-      }
-    };
-
-    return {
-      input: proc,
-      output: proc,
-      setParams: (enabled: boolean, semitones: number) => {
-        targetEnabled = enabled;
-        targetSemitones = Math.max(-12, Math.min(12, semitones));
-      },
-      dispose: () => {
-        try {
-          proc.onaudioprocess = null;
-          proc.disconnect();
-        } catch (_) {}
-      },
-    };
-  }
-
-  private async ensurePitchShiftersAttached() {
-    if (this.pitchAttachPromise) return this.pitchAttachPromise;
-    this.pitchAttachPromise = (async () => {
-      try {
-        if (this.ctx && this.micMasterGain && this.monitorGainNode && !this.monitorPitchShifter) {
-          try {
-            this.micMasterGain.disconnect(this.monitorGainNode);
-          } catch (_) {}
-          this.monitorPitchShifter = await this.createPitchShifter(this.ctx);
-          this.micMasterGain.connect(this.monitorPitchShifter.input);
-          this.monitorPitchShifter.output.connect(this.monitorGainNode);
-        }
-        if (this.cableCtx && this.cableVoiceSourceNode && this.cableVoiceGainNode && !this.cablePitchShifter) {
-          try {
-            this.cableVoiceSourceNode.disconnect(this.cableVoiceGainNode);
-          } catch (_) {}
-          this.cablePitchShifter = await this.createPitchShifter(this.cableCtx);
-          this.cableVoiceSourceNode.connect(this.cablePitchShifter.input);
-          this.cablePitchShifter.output.connect(this.cableVoiceGainNode);
-        }
-      } catch (err) {
-        console.warn('[Prism Audio Engine] ensurePitchShiftersAttached error:', err);
-      }
-    })().finally(() => {
-      this.pitchAttachPromise = null;
-    });
-    return this.pitchAttachPromise;
-  }
-
-  public setVoiceChangerEnabled(enabled: boolean) {
-    this.settings.voiceChangerEnabled = enabled;
-    const pitch = Math.max(-12, Math.min(12, this.settings.voicePitchSemitones ?? 0));
-    this.cablePitchShifter?.setParams(enabled, pitch);
-    this.monitorPitchShifter?.setParams(enabled, pitch);
-    if (enabled && this.micStream && (!this.cablePitchShifter || !this.monitorPitchShifter)) {
-      this.ensurePitchShiftersAttached();
-    }
-  }
-
-  public setVoicePitch(semitones: number) {
-    const clamped = Math.max(-12, Math.min(12, Math.round(semitones * 2) / 2));
-    this.settings.voicePitchSemitones = clamped;
-    const enabled = Boolean(this.settings.voiceChangerEnabled);
-    this.cablePitchShifter?.setParams(enabled, clamped);
-    this.monitorPitchShifter?.setParams(enabled, clamped);
-    if (enabled && this.micStream && (!this.cablePitchShifter || !this.monitorPitchShifter)) {
-      this.ensurePitchShiftersAttached();
-    }
-  }
-
+  // Live Master Headphones Sounds Volume Control (Affects your personal headphones ONLY)
   public setMasterSpeakerVolume(volume: number) {
     this.settings.masterSpeakerVolume = volume;
-    this.settings.masterMicVolume = volume;
     if (!this.ctx) return;
     const targetGain = Math.max(0, Math.min(2.0, volume / 100));
     if (this.soundsMasterGainNode) {
@@ -714,13 +426,52 @@ class AudioEngine {
       playbacks.forEach((p) => {
         try {
           p.toHeadphonesGain.gain.setValueAtTime(targetGain, this.ctx!.currentTime);
-          p.toCableGain.gain.setValueAtTime(targetGain, this.ctx!.currentTime);
         } catch (e) {}
       });
     });
   }
 
-  // Live Master Virtual Mic Volume Control
+  // Classify a sound into its volume mixer category (mirrors App.tsx filter rules)
+  public getSoundCategory(sound: SoundItem): SoundVolumeCategory {
+    if (sound.source === 'clip' || (sound.title && sound.title.toLowerCase().startsWith('clipped'))) {
+      return 'clip';
+    }
+    if (
+      sound.source === 'youtube' ||
+      (sound.author && (sound.author.toLowerCase().includes('youtube') || sound.author.toLowerCase().includes('yt'))) ||
+      (sound.thumbnail && (sound.thumbnail.includes('ytimg') || sound.thumbnail.includes('youtube') || sound.thumbnail.includes('ggpht')))
+    ) {
+      return 'youtube';
+    }
+    return 'local';
+  }
+
+  public getCategoryVolumeSetting(category: SoundVolumeCategory): number {
+    if (category === 'youtube') return this.settings.youtubeVolume ?? 100;
+    if (category === 'clip') return this.settings.voiceClipVolume ?? 100;
+    return this.settings.localSoundVolume ?? 100;
+  }
+
+  // Live Category Volume Control (YouTube Clips / Voice Clips / Local Sounds)
+  public setCategoryVolume(category: SoundVolumeCategory, volume: number) {
+    if (category === 'youtube') this.settings.youtubeVolume = volume;
+    else if (category === 'clip') this.settings.voiceClipVolume = volume;
+    else this.settings.localSoundVolume = volume;
+
+    if (!this.ctx) return;
+    const targetGain = Math.max(0, Math.min(2.0, volume / 100));
+    this.activePlaybacks.forEach((playbacks) => {
+      playbacks.forEach((p) => {
+        if (p.category === category) {
+          try {
+            p.categoryGainNode.gain.setValueAtTime(targetGain, this.ctx!.currentTime);
+          } catch (e) {}
+        }
+      });
+    });
+  }
+
+  // Live Master Virtual Mic Sounds Volume Control (Affects what Discord/party hears ONLY)
   public setMasterMicVolume(volume: number) {
     this.settings.masterMicVolume = volume;
     if (!this.ctx) return;
@@ -1020,13 +771,7 @@ class AudioEngine {
 
       // Mic Master Gain routes to:
       // a) Headphone Monitor (Hear Myself -> ONLY audible when hearMyself is ON!)
-      if (this.monitorPitchShifter) {
-        this.monitorPitchShifter.dispose();
-        this.monitorPitchShifter = null;
-      }
-      this.monitorPitchShifter = await this.createPitchShifter(ctx);
-      this.micMasterGain.connect(this.monitorPitchShifter.input);
-      this.monitorPitchShifter.output.connect(this.monitorGainNode);
+      this.micMasterGain.connect(this.monitorGainNode);
 
       // b) Continuous Rolling Buffer for Clipping the Last 3s/5s/10s etc. (Zero Soundboard Bleed)
       await this.rebuildClipBuffer(ctx);
@@ -1038,10 +783,6 @@ class AudioEngine {
             this.cableVoiceSourceNode.disconnect();
           } catch (e) {}
           this.cableVoiceSourceNode = null;
-        }
-        if (this.cablePitchShifter) {
-          this.cablePitchShifter.dispose();
-          this.cablePitchShifter = null;
         }
         if (this.cableVoiceGainNode) {
           try {
@@ -1061,9 +802,7 @@ class AudioEngine {
           this.cableVoiceGainNode.gain.setValueAtTime(initialCableVol, this.cableCtx.currentTime);
           this.lastCableVoiceTarget = initialCableVol;
 
-          this.cablePitchShifter = await this.createPitchShifter(this.cableCtx);
-          this.cableVoiceSourceNode.connect(this.cablePitchShifter.input);
-          this.cablePitchShifter.output.connect(this.cableVoiceGainNode);
+          this.cableVoiceSourceNode.connect(this.cableVoiceGainNode);
           this.cableVoiceGainNode.connect(this.cableCtx.destination);
           console.log('[Prism Audio Engine] Physical Mic voice piped directly to CABLE Input hardware sink!');
         } catch (e) {
@@ -1270,6 +1009,9 @@ class AudioEngine {
       p.soundGainNode.disconnect();
     } catch (e) {}
     try {
+      p.categoryGainNode.disconnect();
+    } catch (e) {}
+    try {
       p.toHeadphonesGain.disconnect();
     } catch (e) {}
     try {
@@ -1428,6 +1170,36 @@ class AudioEngine {
     }
   }
 
+  public async playTts(dataUrl: string, volume = 100) {
+    if (!dataUrl) return;
+    const item: SoundItem = {
+      id: '__tts__',
+      title: 'TTS',
+      author: 'System',
+      audioPath: '',
+      audioData: dataUrl,
+      thumbnail: '',
+      duration: 0,
+      hotkey: '',
+      volume: Math.max(0, Math.min(200, volume)),
+      reproductionMode: 'overlap',
+      reproductionOptions: {
+        stopOtherSounds: false,
+        muteOtherSounds: false,
+        muteVoice: false,
+        loop: false,
+      },
+      playCount: 0,
+      isFavorite: false,
+      dateAdded: Date.now(),
+    };
+    this.triggerSound(item, []);
+  }
+
+  public stopTts() {
+    this.stopSound('__tts__');
+  }
+
   public triggerSound(sound: SoundItem, allSounds: SoundItem[]) {
     this.getAudioContext();
 
@@ -1511,20 +1283,13 @@ class AudioEngine {
       });
     }
 
-    let audioSrc = sound.audioPath || sound.audioData;
-    if (!audioSrc) {
+    const rawAudioSrc = sound.audioPath || sound.audioData;
+    if (!rawAudioSrc) {
       console.warn('Cannot play sound: No audio data or audio path for', sound.title);
       return;
     }
 
-    if (
-      !audioSrc.startsWith('data:') &&
-      !audioSrc.startsWith('http://') &&
-      !audioSrc.startsWith('https://') &&
-      !audioSrc.startsWith('file://')
-    ) {
-      audioSrc = 'file:///' + audioSrc.replace(/\\/g, '/');
-    }
+    const audioSrc = toMediaUrl(rawAudioSrc);
 
     // 1. Single HTMLAudioElement routed through Web Audio
     const audioEl = new Audio(audioSrc);
@@ -1540,7 +1305,7 @@ class AudioEngine {
       audioEl.currentTime = sound.trimStart;
     }
 
-    // 2. Web Audio Routing: sourceNode -> soundGainNode -> [toHeadphonesGain & toCableGain]
+    // 2. Web Audio Routing: sourceNode -> soundGainNode -> categoryGainNode -> [toHeadphonesGain & toCableGain]
     const sourceNode = ctx.createMediaElementSource(audioEl);
 
     // Individual Sound Gain (0% - 200% volume boost)
@@ -1548,17 +1313,25 @@ class AudioEngine {
     const soundVol = Math.max(0, Math.min(2.0, (sound.volume ?? 100) / 100));
     soundGainNode.gain.setValueAtTime(soundVol, ctx.currentTime);
 
+    // Category Gain (YouTube Clip / Voice Clip / Local Sound)
+    const category = this.getSoundCategory(sound);
+    const categoryGainNode = ctx.createGain();
+    const catVol = Math.max(0, Math.min(2.0, this.getCategoryVolumeSetting(category) / 100));
+    categoryGainNode.gain.setValueAtTime(catVol, ctx.currentTime);
+    soundGainNode.connect(categoryGainNode);
+
     // Branch A: To Personal Headphones (ctx.destination)
     const toHeadphonesGain = ctx.createGain();
-    const soundsVol = Math.max(0, Math.min(2.0, (this.settings.masterSpeakerVolume ?? 100) / 100));
-    toHeadphonesGain.gain.setValueAtTime(soundsVol, ctx.currentTime);
-    soundGainNode.connect(toHeadphonesGain);
+    const headphoneVol = Math.max(0, Math.min(2.0, (this.settings.masterSpeakerVolume ?? 100) / 100));
+    toHeadphonesGain.gain.setValueAtTime(headphoneVol, ctx.currentTime);
+    categoryGainNode.connect(toHeadphonesGain);
     toHeadphonesGain.connect(ctx.destination);
 
     // Branch B: To Virtual Cable Output (Piped to Discord/Games via cableMixDestination)
     const toCableGain = ctx.createGain();
-    toCableGain.gain.setValueAtTime(soundsVol, ctx.currentTime);
-    soundGainNode.connect(toCableGain);
+    const cableVol = Math.max(0, Math.min(2.0, (this.settings.masterMicVolume ?? 100) / 100));
+    toCableGain.gain.setValueAtTime(cableVol, ctx.currentTime);
+    categoryGainNode.connect(toCableGain);
     if (this.cableMixDestination) {
       toCableGain.connect(this.cableMixDestination);
     }
@@ -1605,9 +1378,11 @@ class AudioEngine {
 
     const playback: ActivePlayback = {
       soundId: sound.id,
+      category,
       audioEl,
       sourceNode,
       soundGainNode,
+      categoryGainNode,
       toHeadphonesGain,
       toCableGain,
       startTime: Date.now(),
@@ -1753,14 +1528,6 @@ class AudioEngine {
       this.clipMixGainNode = null;
     }
     this.fallbackRollingBuffer = null;
-    if (this.cablePitchShifter) {
-      this.cablePitchShifter.dispose();
-      this.cablePitchShifter = null;
-    }
-    if (this.monitorPitchShifter) {
-      this.monitorPitchShifter.dispose();
-      this.monitorPitchShifter = null;
-    }
     if (this.cableVoiceSourceNode) {
       try {
         this.cableVoiceSourceNode.disconnect();

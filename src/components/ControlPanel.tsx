@@ -24,6 +24,9 @@ interface ControlPanelProps {
   isPlaying: boolean;
   accentColor: string;
   isListeningHotkey?: boolean;
+  youtubeVolume?: number;
+  voiceClipVolume?: number;
+  localSoundVolume?: number;
   onUpdateSound: (updated: SoundItem) => void;
   onPlaySound: () => void;
   onStartListeningHotkey: () => void;
@@ -37,6 +40,9 @@ interface ControlPanelProps {
 const ControlPanelComponent: React.FC<ControlPanelProps> = ({
   sound,
   isListeningHotkey = false,
+  youtubeVolume = 100,
+  voiceClipVolume = 100,
+  localSoundVolume = 100,
   onUpdateSound,
   onStartListeningHotkey,
   onClearHotkey,
@@ -100,6 +106,22 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
 
   const currentMode = localMode;
   const options = localOptions;
+
+  const soundCategory = audioEngine.getSoundCategory(sound);
+  const categoryVolume =
+    soundCategory === 'youtube'
+      ? youtubeVolume
+      : soundCategory === 'clip'
+      ? voiceClipVolume
+      : localSoundVolume;
+  const categoryDelta = categoryVolume - 100;
+  const categoryLabel =
+    soundCategory === 'youtube'
+      ? 'YouTube Clips'
+      : soundCategory === 'clip'
+      ? 'Voice Clips'
+      : 'Sounds';
+  const effectiveVolume = Math.round((localVolume * categoryVolume) / 100);
 
   const handleModeChange = (mode: ReproductionMode) => {
     setLocalMode(mode);
@@ -335,18 +357,38 @@ const ControlPanelComponent: React.FC<ControlPanelProps> = ({
             onChange={(val) => handleVolumeChange(val)}
             className="flex-1"
           />
-          <button
-            type="button"
-            onClick={() => handleVolumeChange(100)}
-            title="Click to reset to 100%"
-            className={`font-mono text-[11px] font-medium w-11 text-right tabular-nums px-1 py-0.5 -mr-1 rounded-md transition-colors cursor-pointer ${
-              localVolume !== 100
-                ? 'text-white hover:bg-white/[0.1]'
-                : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
-            }`}
-          >
-            {localVolume}%
-          </button>
+          <div className="flex items-center gap-1 shrink-0 -mr-1">
+            {categoryDelta !== 0 && (
+              <span
+                title={`${categoryLabel} mixer: ${categoryVolume}% (${categoryDelta > 0 ? '+' : ''}${categoryDelta}%) · Effective: ${effectiveVolume}%`}
+                className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-full border leading-none ${
+                  categoryDelta > 0
+                    ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25'
+                    : categoryVolume === 0
+                    ? 'text-rose-400 bg-rose-500/10 border-rose-500/25'
+                    : 'text-amber-400 bg-amber-500/10 border-amber-500/25'
+                }`}
+              >
+                {categoryDelta > 0 ? `+${categoryDelta}%` : `${categoryDelta}%`}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => handleVolumeChange(100)}
+              title={
+                categoryDelta !== 0
+                  ? `Sound: ${localVolume}% · ${categoryLabel}: ${categoryVolume}% (Effective: ${effectiveVolume}%) · Click to reset to 100%`
+                  : 'Click to reset to 100%'
+              }
+              className={`font-mono text-[11px] font-medium min-w-[38px] text-right tabular-nums px-1 py-0.5 rounded-md transition-colors cursor-pointer ${
+                localVolume !== 100
+                  ? 'text-white hover:bg-white/[0.1]'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+              }`}
+            >
+              {localVolume}%
+            </button>
+          </div>
         </div>
 
         <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">

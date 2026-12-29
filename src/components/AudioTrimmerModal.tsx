@@ -14,6 +14,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { SoundItem } from '../types';
+import { toMediaUrl } from '../services/mediaUrl';
 
 interface AudioTrimmerModalProps {
   sound: SoundItem | null;
@@ -62,20 +63,13 @@ export const AudioTrimmerModal: React.FC<AudioTrimmerModalProps> = ({
     let isCancelled = false;
     setIsLoadingWaveform(true);
 
-    let src = sound.audioData || sound.audioPath;
-    if (!src) {
+    const rawSrc = sound.audioData || sound.audioPath;
+    if (!rawSrc) {
       setIsLoadingWaveform(false);
       return;
     }
 
-    if (
-      !src.startsWith('data:') &&
-      !src.startsWith('http://') &&
-      !src.startsWith('https://') &&
-      !src.startsWith('file://')
-    ) {
-      src = 'file:///' + src.replace(/\\/g, '/');
-    }
+    const src = toMediaUrl(rawSrc);
 
     const decodeWaveform = async () => {
       try {
@@ -142,10 +136,7 @@ export const AudioTrimmerModal: React.FC<AudioTrimmerModalProps> = ({
   useEffect(() => {
     if (!sound || !isOpen) return;
 
-    let src = sound.audioData || sound.audioPath;
-    if (src && !src.startsWith('data:') && !src.startsWith('http') && !src.startsWith('file:')) {
-      src = 'file:///' + src.replace(/\\/g, '/');
-    }
+    const src = toMediaUrl(sound.audioData || sound.audioPath);
 
     const audio = new Audio(src);
     audioRef.current = audio;

@@ -1,5 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { VideoClipItem } from '../types';
+import { toMediaUrl } from '../services/mediaUrl';
 import {
   Star,
   MoreHorizontal,
@@ -10,6 +11,7 @@ import {
   Scissors,
   Copy,
   Check,
+  Gamepad2,
 } from 'lucide-react';
 
 export interface ClipOriginRect {
@@ -27,6 +29,8 @@ interface ClipCardProps {
   onOpenFolder: () => void;
   onCopyFile?: () => Promise<boolean>;
   onRename: (newTitle: string) => void;
+  onChangeGame?: (newGame: string) => void;
+  availableGames?: string[];
   onExtractToSoundboard: () => void;
   onTrim: (originRect?: ClipOriginRect) => void;
   onDelete: () => void;
@@ -39,6 +43,8 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   onOpenFolder,
   onCopyFile,
   onRename,
+  onChangeGame,
+  availableGames = [],
   onExtractToSoundboard,
   onTrim,
   onDelete,
@@ -49,19 +55,27 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   const [showMenu, setShowMenu] = useState(false);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleInput, setTitleInput] = useState(clip.title);
+  const [isEditingGame, setIsEditingGame] = useState(false);
+  const [gameInput, setGameInput] = useState(clip.game || '');
   const [justCopied, setJustCopied] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!showMenu) return;
+    if (!showMenu && !isEditingGame) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
         setShowMenu(false);
+        setIsEditingGame(false);
+        setGameInput(clip.game || '');
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowMenu(false);
+      if (e.key === 'Escape') {
+        setShowMenu(false);
+        setIsEditingGame(false);
+        setGameInput(clip.game || '');
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKey);
@@ -69,11 +83,15 @@ export const ClipCard: React.FC<ClipCardProps> = ({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [showMenu]);
+  }, [showMenu, isEditingGame, clip.game]);
 
   useEffect(() => {
     setTitleInput(clip.title);
   }, [clip.title]);
+
+  useEffect(() => {
+    setGameInput(clip.game || '');
+  }, [clip.game]);
 
   const formatDuration = (sec: number) => {
     const safe = Math.max(0, sec || 0);
@@ -147,6 +165,22 @@ export const ClipCard: React.FC<ClipCardProps> = ({
     }
   };
 
+  const handleSaveGame = (nextValue?: string) => {
+    const finalVal = (nextValue !== undefined ? nextValue : gameInput).trim();
+    setIsEditingGame(false);
+    if (onChangeGame && finalVal !== (clip.game || '').trim()) {
+      onChangeGame(finalVal);
+    } else {
+      setGameInput(clip.game || '');
+    }
+  };
+
+  const filteredGameSuggestions = availableGames.filter((g) => {
+    const q = gameInput.trim().toLowerCase();
+    if (!q) return true;
+    return g.toLowerCase().includes(q);
+  });
+
   return (
     <article
       ref={cardRef}
@@ -168,7 +202,7 @@ export const ClipCard: React.FC<ClipCardProps> = ({
       >
         <video
           ref={videoRef}
-          src={clip.filePath ? `file:///${clip.filePath.replace(/\\/g, '/')}` : undefined}
+          src={clip.filePath ? toMediaUrl(clip.filePath) : undefined}
           muted
           loop
           playsInline
@@ -245,7 +279,7 @@ export const ClipCard: React.FC<ClipCardProps> = ({
       </div>
 
       {/* Sleek Compact Footer */}
-      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-1.5">
         <div className="min-w-0 flex-1">
           {isEditingTitle ? (
             <input
@@ -261,23 +295,23 @@ export const ClipCard: React.FC<ClipCardProps> = ({
                   setTitleInput(clip.title);
                 }
               }}
-              className="w-full bg-black/50 text-white text-[12.5px] font-medium px-2 py-0.5 rounded-md outline-none border border-accent"
+              className="w-full bg-black/50 text-white text-[12px] font-medium px-2 py-0.5 rounded-md outline-none border border-accent"
             />
           ) : (
             <h3
               onClick={() => onClick(getCardOriginRect())}
               title={clip.title}
-              className="text-[12.5px] font-medium text-slate-100 truncate cursor-pointer hover:text-white transition-colors leading-snug"
+              className="text-[12px] font-medium text-slate-100 truncate cursor-pointer hover:text-white transition-colors leading-snug"
             >
               {clip.title}
             </h3>
           )}
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
+          <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 mt-0.5 tabular-nums truncate">
             {clip.game && <span className="text-zinc-400 font-medium shrink-0">{clip.game}</span>}
             {clip.game && <span className="text-zinc-600">·</span>}
             <span className="truncate">{formatDate(clip.dateAdded)}</span>
             <span className="text-zinc-600">·</span>
-            <span className="font-mono text-[10.5px] text-slate-500/80 shrink-0">{formatSize(clip.fileSize)}</span>
+            <span className="font-mono text-[10px] text-slate-500/80 shrink-0">{formatSize(clip.fileSize)}</span>
           </div>
         </div>
 
@@ -288,9 +322,9 @@ export const ClipCard: React.FC<ClipCardProps> = ({
             setShowMenu(!showMenu);
           }}
           aria-label="Clip options"
-          className="text-slate-500 hover:text-white w-7 h-7 rounded-lg hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="text-slate-500 hover:text-white w-6 h-6 rounded-lg hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer shrink-0"
         >
-          <MoreHorizontal size={15} />
+          <MoreHorizontal size={14} />
         </button>
       </div>
 
@@ -357,6 +391,20 @@ export const ClipCard: React.FC<ClipCardProps> = ({
             <Edit2 size={13} className="text-slate-400" />
             <span>Rename</span>
           </button>
+          {onChangeGame && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowMenu(false);
+                setGameInput(clip.game || '');
+                setIsEditingGame(true);
+              }}
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-white/[0.07] hover:text-white cursor-pointer text-left"
+            >
+              <Gamepad2 size={13} className="text-slate-400" />
+              <span>Change app / game</span>
+            </button>
+          )}
           <div className="my-1 border-t border-white/[0.08]" />
           <button
             type="button"
@@ -369,6 +417,71 @@ export const ClipCard: React.FC<ClipCardProps> = ({
             <Trash2 size={13} />
             <span>Delete clip</span>
           </button>
+        </div>
+      )}
+
+      {/* Change App / Game Popover */}
+      {isEditingGame && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-2.5 bottom-12 w-56 rounded-xl frosted-dropdown bg-[#0b0d12]/95 border border-white/[0.12] p-2.5 shadow-2xl z-50 flex flex-col gap-2 text-[12px]"
+        >
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+            <Gamepad2 size={12} className="text-accent shrink-0" />
+            <span>Connected app / game</span>
+          </div>
+          <input
+            type="text"
+            value={gameInput}
+            autoFocus
+            placeholder="e.g. VALORANT, Desktop..."
+            onChange={(e) => setGameInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSaveGame();
+              if (e.key === 'Escape') {
+                setIsEditingGame(false);
+                setGameInput(clip.game || '');
+              }
+            }}
+            className="w-full bg-black/60 text-white text-[12px] px-2.5 py-1.5 rounded-lg outline-none border border-white/[0.14] focus:border-accent placeholder:text-zinc-600"
+          />
+          {filteredGameSuggestions.length > 0 && (
+            <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1">
+              {filteredGameSuggestions.slice(0, 12).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => handleSaveGame(g)}
+                  className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors cursor-pointer truncate max-w-full ${
+                    (clip.game || '').toLowerCase() === g.toLowerCase()
+                      ? 'bg-white/[0.14] border-white/[0.28] text-white font-medium'
+                      : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/[0.08] text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditingGame(false);
+                setGameInput(clip.game || '');
+              }}
+              className="px-2.5 py-1 rounded-lg text-[11px] text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveGame()}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-accent text-accent-contrast hover:brightness-110 cursor-pointer"
+            >
+              Save
+            </button>
+          </div>
         </div>
       )}
     </article>

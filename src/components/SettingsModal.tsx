@@ -16,6 +16,7 @@ import {
   DownloadCloud,
   Clapperboard,
   Volume2,
+  VolumeX,
   RefreshCw,
   Power,
   RotateCcw,
@@ -26,6 +27,9 @@ import {
   Palette,
   Gamepad2,
   Plus,
+  Tv,
+  Scissors,
+  Music,
 } from 'lucide-react';
 import { AudioSettings } from '../types';
 import { audioEngine } from '../services/audioEngine';
@@ -36,7 +40,7 @@ import { Slider } from './Slider';
 
 interface SettingsModalProps {
   isOpen: boolean;
-  initialTab?: 'devices' | 'voice' | 'clipping' | 'games' | 'hotkeys' | 'theme' | 'general' | 'backup' | 'updates';
+  initialTab?: 'devices' | 'volume' | 'voice' | 'clipping' | 'games' | 'hotkeys' | 'theme' | 'general' | 'backup' | 'updates';
   settings: AudioSettings;
   onClose: () => void;
   onSaveSettings: (settings: AudioSettings, immediate?: boolean) => void;
@@ -101,7 +105,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [localSettings, setLocalSettings] = useState<AudioSettings>(settings);
   const localSettingsRef = useRef<AudioSettings>(localSettings);
   localSettingsRef.current = localSettings;
-  const voiceSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [backupMsg, setBackupMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
@@ -110,7 +113,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [recordingOverlay, setRecordingOverlay] = useState(false);
   const [recordingRecordClip, setRecordingRecordClip] = useState(false);
   const [recordingVideoClip, setRecordingVideoClip] = useState(false);
-  const [activeTab, setActiveTab] = useState<'devices' | 'voice' | 'clipping' | 'games' | 'hotkeys' | 'theme' | 'general' | 'backup' | 'updates'>('devices');
+  const [activeTab, setActiveTab] = useState<'devices' | 'volume' | 'voice' | 'clipping' | 'games' | 'hotkeys' | 'theme' | 'general' | 'backup' | 'updates'>('devices');
   const [newAliasRaw, setNewAliasRaw] = useState('');
   const [newAliasDisplay, setNewAliasDisplay] = useState('');
   const [micLevel, setMicLevel] = useState<number>(0);
@@ -457,7 +460,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e: any) {
       setUpdateResult({
         hasUpdate: false,
-        currentVersion: '1.7.10',
+        currentVersion: '1.7.11',
         error: e?.message || 'Failed to check updates.',
       });
     } finally {
@@ -514,7 +517,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <h2 className="text-[14px] font-black tracking-wide text-theme-primary flex items-center gap-1.5">
                   PRISM <span style={{ color: accent }}>SETTINGS</span>
                 </h2>
-                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.10</span>
+                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.11</span>
               </div>
             </div>
 
@@ -540,6 +543,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex-shrink-0"
                   />
                   <span>Audio Devices</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('volume')}
+                  className={`w-full px-3 py-2 rounded-xl text-[12.5px] font-bold flex items-center gap-3 transition-all cursor-pointer ${
+                    activeTab === 'volume'
+                      ? 'bg-white/[0.08] text-white'
+                      : 'text-theme-secondary hover:text-theme-primary hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <Volume2
+                    size={16}
+                    style={activeTab === 'volume' ? { color: accent } : undefined}
+                    className="flex-shrink-0"
+                  />
+                  <span>Volume Controls</span>
                 </button>
 
                 <button
@@ -718,6 +738,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div>
               <h3 className="text-[15px] font-bold text-theme-primary tracking-wide">
                 {activeTab === 'devices' && 'Audio Devices & Routing'}
+                {activeTab === 'volume' && 'Volume Controls'}
                 {activeTab === 'voice' && 'Microphone & Noise Gate'}
                 {activeTab === 'clipping' && 'Clipping & Video Replay'}
                 {activeTab === 'games' && 'Game Name Aliases'}
@@ -729,6 +750,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </h3>
               <p className="text-[11px] text-theme-muted">
                 {activeTab === 'devices' && 'Configure physical microphones, headsets, and virtual cables'}
+                {activeTab === 'volume' && 'Independently balance soundboard output for your headphones and virtual mic'}
                 {activeTab === 'voice' && 'Real-time VU meter, sensitivity threshold, and voice projection'}
                 {activeTab === 'clipping' && 'Configure video replay quality (FPS, resolution, length) and audio clip duration'}
                 {activeTab === 'games' && 'Rename detected process names (e.g. FortniteClient → Fortnite) while still detecting them'}
@@ -944,6 +966,449 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
+            {/* TAB: VOLUME CONTROLS (SEPARATE HEADPHONES & VIRTUAL MIC) */}
+            {activeTab === 'volume' && (
+              <div className="divide-y divide-white/[0.07] animate-in fade-in duration-100">
+                {/* 1. Headphones Soundboard Output */}
+                <div className="py-5 first:pt-0 last:pb-0 space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5 text-theme-primary font-bold text-[13.5px]">
+                      <Headphones
+                        size={17}
+                        style={{
+                          color:
+                            (localSettings.masterSpeakerVolume ?? 100) === 0
+                              ? '#fb7185'
+                              : (localSettings.masterSpeakerVolume ?? 100) > 100
+                              ? '#f59e0b'
+                              : accent,
+                        }}
+                      />
+                      <span>Headphones Volume (What You Hear)</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = (localSettings.masterSpeakerVolume ?? 100) === 0 ? 100 : 0;
+                          setLocalSettings((prev) => ({ ...prev, masterSpeakerVolume: next }));
+                          audioEngine.setMasterSpeakerVolume(next);
+                        }}
+                        className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-theme-secondary hover:text-white transition-colors cursor-pointer"
+                        title={(localSettings.masterSpeakerVolume ?? 100) === 0 ? 'Unmute headphones' : 'Mute headphones'}
+                      >
+                        {(localSettings.masterSpeakerVolume ?? 100) === 0 ? (
+                          <VolumeX size={13} className="text-rose-400" />
+                        ) : (
+                          <Volume2 size={13} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalSettings((prev) => ({ ...prev, masterSpeakerVolume: 100 }));
+                          audioEngine.setMasterSpeakerVolume(100);
+                        }}
+                        title="Click to reset to 100%"
+                        className={`font-mono text-[12px] font-semibold tabular-nums min-w-[44px] text-right px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer ${
+                          (localSettings.masterSpeakerVolume ?? 100) === 0
+                            ? 'text-rose-400'
+                            : (localSettings.masterSpeakerVolume ?? 100) > 100
+                            ? 'text-amber-400'
+                            : 'text-accent'
+                        }`}
+                      >
+                        {localSettings.masterSpeakerVolume ?? 100}%
+                      </button>
+                    </div>
+                  </div>
+
+                  <Slider
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={localSettings.masterSpeakerVolume ?? 100}
+                    onChange={(vol) => {
+                      setLocalSettings((prev) => ({ ...prev, masterSpeakerVolume: vol }));
+                      audioEngine.setMasterSpeakerVolume(vol);
+                    }}
+                    fillColor={
+                      (localSettings.masterSpeakerVolume ?? 100) > 100 ? '#f59e0b' : accent
+                    }
+                  />
+                  <p className="text-[11.5px] text-theme-muted">
+                    Controls soundboard playback volume in your personal headphones or speakers only. Does not change what your party hears.
+                  </p>
+                </div>
+
+                {/* 2. Virtual Mic / Party Soundboard Output */}
+                <div className="py-5 first:pt-0 last:pb-0 space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5 text-theme-primary font-bold text-[13.5px]">
+                      <Radio
+                        size={17}
+                        style={{
+                          color:
+                            (localSettings.masterMicVolume ?? 100) === 0
+                              ? '#fb7185'
+                              : (localSettings.masterMicVolume ?? 100) > 100
+                              ? '#f59e0b'
+                              : accent,
+                        }}
+                      />
+                      <span>Virtual Mic Volume (What Party Hears)</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = (localSettings.masterMicVolume ?? 100) === 0 ? 100 : 0;
+                          setLocalSettings((prev) => ({ ...prev, masterMicVolume: next }));
+                          audioEngine.setMasterMicVolume(next);
+                        }}
+                        className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-theme-secondary hover:text-white transition-colors cursor-pointer"
+                        title={(localSettings.masterMicVolume ?? 100) === 0 ? 'Unmute virtual mic sounds' : 'Mute virtual mic sounds'}
+                      >
+                        {(localSettings.masterMicVolume ?? 100) === 0 ? (
+                          <VolumeX size={13} className="text-rose-400" />
+                        ) : (
+                          <Volume2 size={13} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalSettings((prev) => ({ ...prev, masterMicVolume: 100 }));
+                          audioEngine.setMasterMicVolume(100);
+                        }}
+                        title="Click to reset to 100%"
+                        className={`font-mono text-[12px] font-semibold tabular-nums min-w-[44px] text-right px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer ${
+                          (localSettings.masterMicVolume ?? 100) === 0
+                            ? 'text-rose-400'
+                            : (localSettings.masterMicVolume ?? 100) > 100
+                            ? 'text-amber-400'
+                            : 'text-accent'
+                        }`}
+                      >
+                        {localSettings.masterMicVolume ?? 100}%
+                      </button>
+                    </div>
+                  </div>
+
+                  <Slider
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={localSettings.masterMicVolume ?? 100}
+                    onChange={(vol) => {
+                      setLocalSettings((prev) => ({ ...prev, masterMicVolume: vol }));
+                      audioEngine.setMasterMicVolume(vol);
+                    }}
+                    fillColor={
+                      (localSettings.masterMicVolume ?? 100) > 100 ? '#f59e0b' : accent
+                    }
+                  />
+                  <p className="text-[11.5px] text-theme-muted">
+                    Controls how loud soundboard clips are projected into Discord, Steam, and games through your virtual mic, independent of your headphones.
+                  </p>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const spk = localSettings.masterSpeakerVolume ?? 100;
+                        setLocalSettings((prev) => ({ ...prev, masterMicVolume: spk }));
+                        audioEngine.setMasterMicVolume(spk);
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-[11.5px] font-semibold bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-theme-secondary hover:text-white transition-colors cursor-pointer"
+                    >
+                      Match Headphones ({localSettings.masterSpeakerVolume ?? 100}%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLocalSettings((prev) => ({
+                          ...prev,
+                          masterSpeakerVolume: 100,
+                          masterMicVolume: 100,
+                          micInputVolume: 100,
+                          youtubeVolume: 100,
+                          voiceClipVolume: 100,
+                          localSoundVolume: 100,
+                        }));
+                        audioEngine.setMasterSpeakerVolume(100);
+                        audioEngine.setMasterMicVolume(100);
+                        audioEngine.setMicInputVolume(100);
+                        audioEngine.setCategoryVolume('youtube', 100);
+                        audioEngine.setCategoryVolume('clip', 100);
+                        audioEngine.setCategoryVolume('local', 100);
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-[11.5px] font-semibold bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-theme-secondary hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw size={12} />
+                      <span>Reset All to 100%</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. Real Microphone Voice Gain */}
+                <div className="py-5 first:pt-0 last:pb-0 space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5 text-theme-primary font-bold text-[13.5px]">
+                      <Mic
+                        size={17}
+                        style={{
+                          color:
+                            (localSettings.micInputVolume ?? 100) > 100 ? '#f59e0b' : accent,
+                        }}
+                      />
+                      <span>Your Voice (Physical Mic Gain)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLocalSettings((prev) => ({ ...prev, micInputVolume: 100 }));
+                        audioEngine.setMicInputVolume(100);
+                      }}
+                      title="Click to reset to 100%"
+                      className={`font-mono text-[12px] font-semibold tabular-nums min-w-[44px] text-right px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer ${
+                        (localSettings.micInputVolume ?? 100) > 100
+                          ? 'text-amber-400'
+                          : 'text-accent'
+                      }`}
+                    >
+                      {localSettings.micInputVolume ?? 100}%
+                    </button>
+                  </div>
+
+                  <Slider
+                    min={0}
+                    max={200}
+                    step={1}
+                    value={localSettings.micInputVolume ?? 100}
+                    onChange={(vol) => {
+                      setLocalSettings((prev) => ({ ...prev, micInputVolume: vol }));
+                      audioEngine.setMicInputVolume(vol);
+                    }}
+                    fillColor={
+                      (localSettings.micInputVolume ?? 100) > 100 ? '#f59e0b' : accent
+                    }
+                  />
+                  <p className="text-[11.5px] text-theme-muted">
+                    Controls how loud your real voice is passed through to the virtual mic so you can match clips against your speaking volume.
+                  </p>
+                </div>
+
+                {/* 4. Category Volumes: YouTube Clip, Voice Clip, Sound */}
+                <div className="py-5 first:pt-0 last:pb-0 space-y-5">
+                  <div>
+                    <h4 className="text-[13.5px] font-bold text-theme-primary">Category Volumes</h4>
+                    <p className="text-[11.5px] text-theme-muted mt-0.5">
+                      Fine-tune relative loudness for YouTube clips, recorded voice clips, and regular soundboard audio independently.
+                    </p>
+                  </div>
+
+                  {/* YouTube Clip Volume */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 text-theme-primary font-semibold text-[13px]">
+                        <Tv
+                          size={16}
+                          style={{
+                            color:
+                              (localSettings.youtubeVolume ?? 100) === 0
+                                ? '#fb7185'
+                                : (localSettings.youtubeVolume ?? 100) > 100
+                                ? '#f59e0b'
+                                : accent,
+                          }}
+                        />
+                        <span>YouTube Clip Volume</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (localSettings.youtubeVolume ?? 100) === 0 ? 100 : 0;
+                            setLocalSettings((prev) => ({ ...prev, youtubeVolume: next }));
+                            audioEngine.setCategoryVolume('youtube', next);
+                          }}
+                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-theme-secondary hover:text-white transition-colors cursor-pointer"
+                          title={(localSettings.youtubeVolume ?? 100) === 0 ? 'Unmute YouTube clips' : 'Mute YouTube clips'}
+                        >
+                          {(localSettings.youtubeVolume ?? 100) === 0 ? (
+                            <VolumeX size={13} className="text-rose-400" />
+                          ) : (
+                            <Volume2 size={13} />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLocalSettings((prev) => ({ ...prev, youtubeVolume: 100 }));
+                            audioEngine.setCategoryVolume('youtube', 100);
+                          }}
+                          title="Click to reset to 100%"
+                          className={`font-mono text-[12px] font-semibold tabular-nums min-w-[44px] text-right px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer ${
+                            (localSettings.youtubeVolume ?? 100) === 0
+                              ? 'text-rose-400'
+                              : (localSettings.youtubeVolume ?? 100) > 100
+                              ? 'text-amber-400'
+                              : 'text-accent'
+                          }`}
+                        >
+                          {localSettings.youtubeVolume ?? 100}%
+                        </button>
+                      </div>
+                    </div>
+                    <Slider
+                      min={0}
+                      max={200}
+                      step={1}
+                      value={localSettings.youtubeVolume ?? 100}
+                      onChange={(vol) => {
+                        setLocalSettings((prev) => ({ ...prev, youtubeVolume: vol }));
+                        audioEngine.setCategoryVolume('youtube', vol);
+                      }}
+                      fillColor={(localSettings.youtubeVolume ?? 100) > 100 ? '#f59e0b' : accent}
+                    />
+                  </div>
+
+                  {/* Voice Clip Volume */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 text-theme-primary font-semibold text-[13px]">
+                        <Scissors
+                          size={16}
+                          style={{
+                            color:
+                              (localSettings.voiceClipVolume ?? 100) === 0
+                                ? '#fb7185'
+                                : (localSettings.voiceClipVolume ?? 100) > 100
+                                ? '#f59e0b'
+                                : accent,
+                          }}
+                        />
+                        <span>Voice Clip Volume</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (localSettings.voiceClipVolume ?? 100) === 0 ? 100 : 0;
+                            setLocalSettings((prev) => ({ ...prev, voiceClipVolume: next }));
+                            audioEngine.setCategoryVolume('clip', next);
+                          }}
+                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-theme-secondary hover:text-white transition-colors cursor-pointer"
+                          title={(localSettings.voiceClipVolume ?? 100) === 0 ? 'Unmute voice clips' : 'Mute voice clips'}
+                        >
+                          {(localSettings.voiceClipVolume ?? 100) === 0 ? (
+                            <VolumeX size={13} className="text-rose-400" />
+                          ) : (
+                            <Volume2 size={13} />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLocalSettings((prev) => ({ ...prev, voiceClipVolume: 100 }));
+                            audioEngine.setCategoryVolume('clip', 100);
+                          }}
+                          title="Click to reset to 100%"
+                          className={`font-mono text-[12px] font-semibold tabular-nums min-w-[44px] text-right px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer ${
+                            (localSettings.voiceClipVolume ?? 100) === 0
+                              ? 'text-rose-400'
+                              : (localSettings.voiceClipVolume ?? 100) > 100
+                              ? 'text-amber-400'
+                              : 'text-accent'
+                          }`}
+                        >
+                          {localSettings.voiceClipVolume ?? 100}%
+                        </button>
+                      </div>
+                    </div>
+                    <Slider
+                      min={0}
+                      max={200}
+                      step={1}
+                      value={localSettings.voiceClipVolume ?? 100}
+                      onChange={(vol) => {
+                        setLocalSettings((prev) => ({ ...prev, voiceClipVolume: vol }));
+                        audioEngine.setCategoryVolume('clip', vol);
+                      }}
+                      fillColor={(localSettings.voiceClipVolume ?? 100) > 100 ? '#f59e0b' : accent}
+                    />
+                  </div>
+
+                  {/* Sound / Local Audio Volume */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 text-theme-primary font-semibold text-[13px]">
+                        <Music
+                          size={16}
+                          style={{
+                            color:
+                              (localSettings.localSoundVolume ?? 100) === 0
+                                ? '#fb7185'
+                                : (localSettings.localSoundVolume ?? 100) > 100
+                                ? '#f59e0b'
+                                : accent,
+                          }}
+                        />
+                        <span>Sound Volume</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (localSettings.localSoundVolume ?? 100) === 0 ? 100 : 0;
+                            setLocalSettings((prev) => ({ ...prev, localSoundVolume: next }));
+                            audioEngine.setCategoryVolume('local', next);
+                          }}
+                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-theme-secondary hover:text-white transition-colors cursor-pointer"
+                          title={(localSettings.localSoundVolume ?? 100) === 0 ? 'Unmute sounds' : 'Mute sounds'}
+                        >
+                          {(localSettings.localSoundVolume ?? 100) === 0 ? (
+                            <VolumeX size={13} className="text-rose-400" />
+                          ) : (
+                            <Volume2 size={13} />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLocalSettings((prev) => ({ ...prev, localSoundVolume: 100 }));
+                            audioEngine.setCategoryVolume('local', 100);
+                          }}
+                          title="Click to reset to 100%"
+                          className={`font-mono text-[12px] font-semibold tabular-nums min-w-[44px] text-right px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer ${
+                            (localSettings.localSoundVolume ?? 100) === 0
+                              ? 'text-rose-400'
+                              : (localSettings.localSoundVolume ?? 100) > 100
+                              ? 'text-amber-400'
+                              : 'text-accent'
+                          }`}
+                        >
+                          {localSettings.localSoundVolume ?? 100}%
+                        </button>
+                      </div>
+                    </div>
+                    <Slider
+                      min={0}
+                      max={200}
+                      step={1}
+                      value={localSettings.localSoundVolume ?? 100}
+                      onChange={(vol) => {
+                        setLocalSettings((prev) => ({ ...prev, localSoundVolume: vol }));
+                        audioEngine.setCategoryVolume('local', vol);
+                      }}
+                      fillColor={(localSettings.localSoundVolume ?? 100) > 100 ? '#f59e0b' : accent}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* TAB 2: VOICE & NOISE GATE */}
             {activeTab === 'voice' && (
               <div className="divide-y divide-white/[0.07] animate-in fade-in duration-100">
@@ -1013,129 +1478,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-[11px] text-theme-muted">
                     Controls how loud your voice is projected to other players through the virtual microphone cable.
                   </p>
-                </div>
-
-                {/* Voice Changer (Pitch) */}
-                <div className="py-5 first:pt-0 last:pb-0 space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-[13.5px] font-bold text-theme-primary">Voice Changer</h4>
-                      <p className="text-[11.5px] text-theme-muted">
-                        Shift your microphone pitch in real time through the virtual mic (and Hear Myself)
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = { ...localSettingsRef.current, hearMyself: !localSettingsRef.current.hearMyself };
-                          localSettingsRef.current = next;
-                          setLocalSettings(next);
-                          onSaveSettings(next, false);
-                        }}
-                        title="Preview your pitched microphone in your headphones"
-                        className={`h-7 px-2.5 rounded-[20px] border flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                          localSettings.hearMyself
-                            ? 'bg-[#1c1c23] border-white/[0.22] text-white'
-                            : 'bg-[#101014] hover:bg-[#17171d] border-white/[0.08] text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        <Headphones size={12} style={localSettings.hearMyself ? { color: accent } : undefined} />
-                        <span>Hear Myself</span>
-                      </button>
-                      <ToggleSwitch
-                        checked={localSettings.voiceChangerEnabled || false}
-                        onChange={(checked) => {
-                          const next = { ...localSettingsRef.current, voiceChangerEnabled: checked };
-                          localSettingsRef.current = next;
-                          setLocalSettings(next);
-                          audioEngine.setVoiceChangerEnabled(checked);
-                          if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
-                          onSaveSettings(next, false);
-                        }}
-                        accent={accent}
-                      />
-                    </div>
-                  </div>
-
-                  {localSettings.voiceChangerEnabled && (
-                    <div className="pt-2 border-t border-theme space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[12px] font-medium text-theme-secondary">Pitch</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = { ...localSettingsRef.current, voicePitchSemitones: 0 };
-                            localSettingsRef.current = next;
-                            setLocalSettings(next);
-                            audioEngine.setVoicePitch(0);
-                            if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
-                            onSaveSettings(next, false);
-                          }}
-                          title="Click to reset to 0 st"
-                          className="font-mono text-[12px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer"
-                          style={{ color: accent }}
-                        >
-                          {(() => {
-                            const p = localSettings.voicePitchSemitones ?? 0;
-                            if (Math.abs(p) < 0.01) return '0 st';
-                            const num = Number.isInteger(p) ? String(p) : p.toFixed(1);
-                            return `${p > 0 ? '+' : ''}${num} st`;
-                          })()}
-                        </button>
-                      </div>
-
-                      <Slider
-                        min={-12}
-                        max={12}
-                        step={0.5}
-                        value={localSettings.voicePitchSemitones ?? 0}
-                        onChange={(val) => {
-                          const next = { ...localSettingsRef.current, voicePitchSemitones: val };
-                          localSettingsRef.current = next;
-                          setLocalSettings(next);
-                          audioEngine.setVoicePitch(val);
-                          if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
-                          voiceSaveTimerRef.current = setTimeout(() => {
-                            onSaveSettings(localSettingsRef.current, false);
-                          }, 150);
-                        }}
-                        fillColor={accent}
-                      />
-
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {[
-                          { label: 'Deep (-5)', value: -5 },
-                          { label: 'Normal (0)', value: 0 },
-                          { label: 'High (+4)', value: 4 },
-                          { label: 'Chipmunk (+8)', value: 8 },
-                        ].map((preset) => {
-                          const active = Math.abs((localSettings.voicePitchSemitones ?? 0) - preset.value) < 0.01;
-                          return (
-                            <button
-                              key={preset.label}
-                              type="button"
-                              onClick={() => {
-                                const next = { ...localSettingsRef.current, voicePitchSemitones: preset.value };
-                                localSettingsRef.current = next;
-                                setLocalSettings(next);
-                                audioEngine.setVoicePitch(preset.value);
-                                if (voiceSaveTimerRef.current) clearTimeout(voiceSaveTimerRef.current);
-                                onSaveSettings(next, false);
-                              }}
-                              className={`px-2.5 py-1 rounded-[20px] text-[11px] font-medium border transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[#1c1c23] border-white/[0.22] text-white'
-                                  : 'bg-[#101014] hover:bg-[#17171d] border-white/[0.08] text-zinc-400 hover:text-white'
-                              }`}
-                            >
-                              {preset.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {/* Noise Gate */}
@@ -2173,7 +2515,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <h4 className="text-[14px] font-bold text-theme-primary flex items-center gap-2">
                           <span>PRISM</span>
-                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.10</span>
+                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.11</span>
                         </h4>
                         <p className="text-[11.5px] text-theme-muted">
                           Direct GitHub releases update channel (fafaidot/Prism-Soundboard)
@@ -2384,7 +2726,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Clean Footer Bar */}
           <footer className="h-16 px-8 border-t border-white/[0.08] flex items-center justify-between frosted-modal-chrome bg-white/[0.025] shrink-0">
             <div className="flex items-center gap-2 text-[11.5px] text-theme-muted">
-              <span>PRISM v1.7.10</span>
+              <span>PRISM v1.7.11</span>
               <span>•</span>
               <button
                 type="button"

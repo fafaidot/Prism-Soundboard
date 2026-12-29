@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const https = require('https');
 const AdmZip = require('adm-zip');
@@ -221,14 +222,18 @@ function handleHookKeyUp(rawKey) {
 
 let isOverlayOpen = false;
 let lastOverlayToggleTime = 0;
+let lastOverlayBounds = { x: null, y: null, width: 1480, height: 700 };
 
 function hideOverlayWindow() {
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   isOverlayOpen = false;
   try {
+    // Keep DWM GPU surface hot in VRAM (no .hide() teardown) while making window
+    // 100% invisible, click-through, and unfocusable so games keep full input & Alt+Tab stays clean.
     overlayWindow.setOpacity(0);
     overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-    overlayWindow.hide();
+    overlayWindow.setFocusable(false);
+    overlayWindow.blur();
   } catch (e) {}
 }
 
@@ -246,46 +251,44 @@ function showOverlayWindow() {
     const overlayHeight = 700;
     const x = Math.round(bounds.x + (bounds.width - overlayWidth) / 2);
     const y = Math.round(bounds.y + (bounds.height - overlayHeight) / 2);
-    overlayWindow.setBounds({ x, y, width: overlayWidth, height: overlayHeight });
 
-    overlayWindow.show();
+    // Only call setBounds when monitor/coordinates actually changed (avoids Chromium WM_SIZE reflow)
+    if (lastOverlayBounds.x !== x || lastOverlayBounds.y !== y) {
+      lastOverlayBounds = { x, y, width: overlayWidth, height: overlayHeight };
+      overlayWindow.setBounds(lastOverlayBounds);
+    }
+
+    overlayWindow.setFocusable(true);
     overlayWindow.setIgnoreMouseEvents(false);
+    if (!overlayWindow.isVisible()) {
+      overlayWindow.show();
+    }
     overlayWindow.setOpacity(1);
-    overlayWindow.focus();
     overlayWindow.moveTop();
-    const isFrosted = storageManager.loadSettings().enableFrostedGlass !== false;
-    if (overlayWindow.setBackgroundMaterial) {
-      try {
-        overlayWindow.setBackgroundMaterial(isFrosted ? 'acrylic' : 'none');
-      } catch (e) {}
-    }
+    overlayWindow.focus();
   } catch (e) {}
-
-  try {
-    const currentSettings = storageManager.loadSettings();
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('settings-sync', currentSettings);
-      overlayWindow.webContents.send('sounds-updated', getEffectiveSounds());
-      overlayWindow.webContents.send('video-clips-updated', storageManager.loadVideoClips());
-      overlayWindow.webContents.send('deleted-sounds-updated', storageManager.loadDeletedSounds());
-    }
-  } catch (e) {}
-
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('request-overlay-sync');
-  }
 }
 
 function createOverlayWindow() {
   if (overlayWindow && !overlayWindow.isDestroyed()) return;
 
+  const { screen } = require('electron');
+  const primaryBounds = screen.getPrimaryDisplay().bounds;
+  const overlayWidth = 1480;
+  const overlayHeight = 700;
+  const initX = Math.round(primaryBounds.x + (primaryBounds.width - overlayWidth) / 2);
+  const initY = Math.round(primaryBounds.y + (primaryBounds.height - overlayHeight) / 2);
+  lastOverlayBounds = { x: initX, y: initY, width: overlayWidth, height: overlayHeight };
+
   overlayWindow = new BrowserWindow({
-    width: 1480,
-    height: 700,
+    x: initX,
+    y: initY,
+    width: overlayWidth,
+    height: overlayHeight,
     frame: false,
     transparent: false,
-    backgroundColor: '#00000000',
-    backgroundMaterial: 'acrylic',
+    backgroundColor: '#060608',
+    backgroundMaterial: 'none',
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
@@ -317,11 +320,28 @@ function createOverlayWindow() {
     overlayWindow.loadURL('http://localhost:5173?overlay=true');
   }
 
-  // Pre-warm the DirectX DWM surface immediately so in-game launch is instant with zero stutter!
+  // Pre-warm the DirectX DWM surface once and keep it hot at opacity 0 (click-through, unfocusable)
   overlayWindow.once('ready-to-show', () => {
     try {
+      overlayWindow.setOpacity(0);
+      overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+      overlayWindow.setFocusable(false);
       overlayWindow.showInactive();
-      hideOverlayWindow();
+    } catch (e) {}
+  });
+
+  // Hydrate initial state once after load (subsequent updates stream live via IPC)
+  overlayWindow.webContents.once('did-finish-load', () => {
+    try {
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        overlayWindow.webContents.send('settings-sync', storageManager.loadSettings());
+        overlayWindow.webContents.send('sounds-updated', getEffectiveSounds());
+        overlayWindow.webContents.send('video-clips-updated', storageManager.loadVideoClips());
+        overlayWindow.webContents.send('deleted-sounds-updated', storageManager.loadDeletedSounds());
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('request-overlay-sync');
+      }
     } catch (e) {}
   });
 
@@ -335,7 +355,7 @@ function createOverlayWindow() {
 
 function toggleOverlayWindow() {
   const now = Date.now();
-  if (now - lastOverlayToggleTime < 250) {
+  if (now - lastOverlayToggleTime < 120) {
     return;
   }
   lastOverlayToggleTime = now;
@@ -2042,7 +2062,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.10';
+    let currentVersion = '1.7.11';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -2851,6 +2871,21 @@ ipcMain.handle('rename-video-clip', async (_event, { clipId, newTitle }) => {
     return true;
   } catch (err) {
     console.error('Error renaming video clip:', err);
+    return false;
+  }
+});
+
+ipcMain.handle('update-video-clip-game', async (_event, { clipId, newGame }) => {
+  try {
+    const cleanGame = typeof newGame === 'string' ? newGame.trim() : '';
+    const clips = storageManager.loadVideoClips();
+    const updated = clips.map((c) => (c.id === clipId ? { ...c, game: cleanGame || undefined } : c));
+    storageManager.saveVideoClips(updated, true);
+
+    broadcastVideoClipsUpdate(updated);
+    return true;
+  } catch (err) {
+    console.error('Error updating video clip game:', err);
     return false;
   }
 });

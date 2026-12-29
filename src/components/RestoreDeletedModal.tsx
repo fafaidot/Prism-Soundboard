@@ -10,6 +10,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { SoundItem } from '../types';
+import { toMediaUrl } from '../services/mediaUrl';
 
 interface RestoreDeletedModalProps {
   isOpen: boolean;
@@ -60,17 +61,10 @@ export const RestoreDeletedModal: React.FC<RestoreDeletedModalProps> = ({
       audioRef.current = null;
     }
 
-    let src = sound.audioData || sound.audioPath;
-    if (!src) return;
+    const rawSrc = sound.audioData || sound.audioPath;
+    if (!rawSrc) return;
 
-    if (
-      !src.startsWith('data:') &&
-      !src.startsWith('http://') &&
-      !src.startsWith('https://') &&
-      !src.startsWith('file://')
-    ) {
-      src = 'file:///' + src.replace(/\\/g, '/');
-    }
+    const src = toMediaUrl(rawSrc);
 
     const audio = new Audio(src);
     audio.onended = () => {

@@ -1,5 +1,6 @@
 // Lightweight, concurrency-limited real audio waveform peak extractor & cache.
 // Decodes each sound's actual PCM once and caches normalized bar heights for crisp SVG thumbnails.
+import { toMediaUrl } from './mediaUrl';
 
 const BAR_COUNT = 18;
 const MAX_CONCURRENT_DECODES = 2;
@@ -52,17 +53,9 @@ export function getPlaceholderPeaks(seed: string, count: number = BAR_COUNT): nu
 }
 
 function resolveAudioUrl(audioPath?: string, audioData?: string): string | null {
-  let src = audioPath || audioData;
+  const src = audioPath || audioData;
   if (!src) return null;
-  if (
-    !src.startsWith('data:') &&
-    !src.startsWith('http://') &&
-    !src.startsWith('https://') &&
-    !src.startsWith('file://')
-  ) {
-    src = 'file:///' + src.replace(/\\/g, '/');
-  }
-  return src;
+  return toMediaUrl(src);
 }
 
 export function loadWaveformPeaks(

@@ -2,6 +2,10 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { SoundItem, ReproductionMode, YouTubeSearchResult, VideoClipItem } from '../types';
 import {
   Volume2,
+  VolumeX,
+  Radio,
+  RotateCcw,
+  Tv,
   Mic,
   Music,
   X,
@@ -49,7 +53,11 @@ interface InGameOverlayModalProps {
   pausedSoundIds?: string[];
   playbackProgressMap?: Record<string, number>;
   speakerVolume: number;
+  partyMicVolume?: number;
   micProjectionVolume?: number;
+  youtubeVolume?: number;
+  voiceClipVolume?: number;
+  localSoundVolume?: number;
   hearMyself?: boolean;
   recordDuration?: number;
   recordSource?: 'all' | 'screen' | 'mic';
@@ -57,7 +65,11 @@ interface InGameOverlayModalProps {
   onStopAll: () => void;
   onClose: () => void;
   onSpeakerVolumeChange: (vol: number) => void;
+  onPartyMicVolumeChange?: (vol: number) => void;
   onMicProjectionVolumeChange?: (vol: number) => void;
+  onYoutubeVolumeChange?: (vol: number) => void;
+  onVoiceClipVolumeChange?: (vol: number) => void;
+  onLocalSoundVolumeChange?: (vol: number) => void;
   onToggleHearMyself?: () => void;
   onStartRecordClip?: () => void;
   onChangeRecordDuration?: (duration: number) => void;
@@ -84,14 +96,22 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   pausedSoundIds = [],
   playbackProgressMap = {},
   speakerVolume,
+  partyMicVolume = 100,
   micProjectionVolume = 100,
+  youtubeVolume = 100,
+  voiceClipVolume = 100,
+  localSoundVolume = 100,
   hearMyself = false,
   recordDuration = 30,
   onPlaySound,
   onStopAll,
   onClose,
   onSpeakerVolumeChange,
+  onPartyMicVolumeChange,
   onMicProjectionVolumeChange,
+  onYoutubeVolumeChange,
+  onVoiceClipVolumeChange,
+  onLocalSoundVolumeChange,
   onToggleHearMyself,
   onStartRecordClip,
   onUpdateSound,
@@ -114,6 +134,60 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   const [openVideoInTrimMode, setOpenVideoInTrimMode] = useState(false);
   const [groupVideosByApp, setGroupVideosByApp] = useState(false);
   const [collapsedClipGroups, setCollapsedClipGroups] = useState<Record<string, boolean>>({});
+  const [showVolumeMixer, setShowVolumeMixer] = useState(false);
+  const [previousSpeakerVol, setPreviousSpeakerVol] = useState<number>(speakerVolume || 100);
+  const [previousPartyVol, setPreviousPartyVol] = useState<number>(partyMicVolume || 100);
+  const volumeMixerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showVolumeMixer) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (volumeMixerRef.current && !volumeMixerRef.current.contains(e.target as Node)) {
+        setShowVolumeMixer(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setShowVolumeMixer(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showVolumeMixer]);
+
+  const isSpeakerMuted = speakerVolume === 0;
+  const isPartyMuted = partyMicVolume === 0;
+  const isCustomMix =
+    partyMicVolume !== speakerVolume ||
+    youtubeVolume !== 100 ||
+    voiceClipVolume !== 100 ||
+    localSoundVolume !== 100;
+
+  const handleToggleSpeakerMute = () => {
+    if (isSpeakerMuted) {
+      const restored = previousSpeakerVol > 0 ? previousSpeakerVol : 100;
+      onSpeakerVolumeChange(restored);
+    } else {
+      setPreviousSpeakerVol(speakerVolume);
+      onSpeakerVolumeChange(0);
+    }
+  };
+
+  const handleTogglePartyMute = () => {
+    if (!onPartyMicVolumeChange) return;
+    if (isPartyMuted) {
+      const restored = previousPartyVol > 0 ? previousPartyVol : 100;
+      onPartyMicVolumeChange(restored);
+    } else {
+      setPreviousPartyVol(partyMicVolume);
+      onPartyMicVolumeChange(0);
+    }
+  };
   const [selectedSoundId, setSelectedSoundId] = useState<string | null>(() => {
     if (activeSoundIds && activeSoundIds.length > 0) {
       return activeSoundIds[activeSoundIds.length - 1];
@@ -797,9 +871,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               </div>
             ) : (() => {
               const hudClipGridClass =
-                cardSize === 'compact'
-                  ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 content-start auto-rows-max items-start'
-                  : 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 content-start auto-rows-max items-start';
+                'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 content-start auto-rows-max items-start';
 
               const renderHudClipCard = (clip: VideoClipItem) => (
                 <ClipCard
@@ -932,10 +1004,17 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             {/* Floating Bottom Bar — Matches BottomToolbar.tsx */}
             <div className="w-full px-3 pb-3 pt-1 select-none shrink-0 z-20">
               <div className="w-full h-12 bg-[#0e0e11] frosted-bottom-pill border border-white/[0.085] rounded-[20px] px-4 flex items-center justify-between gap-3">
-                {/* Left: Speaker & Mic Sliders */}
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="flex items-center gap-1.5">
-                    <Volume2 size={14} className="text-zinc-400 shrink-0" />
+                {/* Left: Headphones, Voice & Expandable Volume Mixer */}
+                <div ref={volumeMixerRef} className="relative flex items-center gap-2.5 shrink-0">
+                  <div className="flex items-center gap-1.5" title="Headphones volume (what you hear)">
+                    <button
+                      type="button"
+                      onClick={handleToggleSpeakerMute}
+                      aria-label={isSpeakerMuted ? 'Unmute headphones' : 'Mute headphones'}
+                      className="text-zinc-400 hover:text-white transition-colors shrink-0 cursor-pointer"
+                    >
+                      {isSpeakerMuted ? <VolumeX size={14} className="text-rose-400" /> : <Headphones size={14} />}
+                    </button>
                     <Slider
                       min={0}
                       max={200}
@@ -945,13 +1024,22 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                       onChange={(val) => onSpeakerVolumeChange(val)}
                       className="w-20"
                     />
-                    <span className="font-mono text-[10.5px] font-medium text-zinc-400 w-8 text-right tabular-nums">
+                    <button
+                      type="button"
+                      onClick={() => onSpeakerVolumeChange(100)}
+                      title="Click to reset to 100%"
+                      className={`font-mono text-[10.5px] font-medium min-w-[34px] text-right tabular-nums px-1 py-0.5 rounded-md transition-colors cursor-pointer ${
+                        speakerVolume !== 100
+                          ? 'text-zinc-200 hover:text-white hover:bg-white/[0.1]'
+                          : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                      }`}
+                    >
                       {speakerVolume}%
-                    </span>
+                    </button>
                   </div>
 
                   {onMicProjectionVolumeChange && (
-                    <div className="flex items-center gap-1.5 pl-2.5 border-l border-white/[0.07]">
+                    <div className="flex items-center gap-1.5 pl-2.5 border-l border-white/[0.07]" title="Your voice gain">
                       <Mic size={14} className="text-zinc-400 shrink-0" />
                       <Slider
                         min={0}
@@ -962,9 +1050,282 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                         onChange={(val) => onMicProjectionVolumeChange(val)}
                         className="w-20"
                       />
-                      <span className="font-mono text-[10.5px] font-medium text-zinc-400 w-8 text-right tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => onMicProjectionVolumeChange(100)}
+                        title="Click to reset to 100%"
+                        className={`font-mono text-[10.5px] font-medium min-w-[34px] text-right tabular-nums px-1 py-0.5 rounded-md transition-colors cursor-pointer ${
+                          micProjectionVolume !== 100
+                            ? 'text-zinc-200 hover:text-white hover:bg-white/[0.1]'
+                            : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                        }`}
+                      >
                         {micProjectionVolume}%
-                      </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {onPartyMicVolumeChange && (
+                    <button
+                      type="button"
+                      onClick={() => setShowVolumeMixer((v) => !v)}
+                      title="Volume Mixer — Separate Headphones, Virtual Mic & Categories"
+                      aria-label="Open Volume Mixer"
+                      className={`relative ml-0.5 w-7 h-7 rounded-[20px] border flex items-center justify-center transition-colors cursor-pointer ${
+                        showVolumeMixer
+                          ? 'bg-white/[0.12] border-white/[0.22] text-white'
+                          : 'bg-[#15151a] hover:bg-[#1c1c22] border-white/[0.085] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal size={12} />
+                      {isCustomMix && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent border border-[#0e0e11]" />
+                      )}
+                    </button>
+                  )}
+
+                  {/* Expandable Volume Mixer Popover */}
+                  {showVolumeMixer && onPartyMicVolumeChange && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute left-0 bottom-12 w-72 rounded-2xl frosted-dropdown bg-[#0d0d11] border border-white/[0.12] p-3.5 shadow-2xl z-50 space-y-3.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[12px] font-bold text-white tracking-tight">
+                          Volume Mixer
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSpeakerVolumeChange(100);
+                            onPartyMicVolumeChange(100);
+                            onMicProjectionVolumeChange?.(100);
+                            onYoutubeVolumeChange?.(100);
+                            onVoiceClipVolumeChange?.(100);
+                            onLocalSoundVolumeChange?.(100);
+                          }}
+                          className="text-[10.5px] font-medium text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <RotateCcw size={10} />
+                          <span>Reset</span>
+                        </button>
+                      </div>
+
+                      {/* 1. Headphones (You) */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <button
+                            type="button"
+                            onClick={handleToggleSpeakerMute}
+                            className="flex items-center gap-1.5 text-zinc-200 hover:text-white font-medium cursor-pointer"
+                          >
+                            {isSpeakerMuted ? (
+                              <VolumeX size={13} className="text-rose-400" />
+                            ) : (
+                              <Headphones size={13} className="text-accent" />
+                            )}
+                            <span>Headphones (You)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSpeakerVolumeChange(100)}
+                            title="Click to reset to 100%"
+                            className={`font-mono text-[10.5px] tabular-nums px-1.5 py-0.5 -mr-1.5 rounded-md transition-colors cursor-pointer ${
+                              speakerVolume !== 100
+                                ? 'text-white hover:bg-white/[0.1]'
+                                : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            {speakerVolume}%
+                          </button>
+                        </div>
+                        <Slider
+                          min={0}
+                          max={200}
+                          step={1}
+                          value={speakerVolume}
+                          fillColor={speakerVolume > 100 ? '#f59e0b' : 'var(--accent-color)'}
+                          onChange={(val) => onSpeakerVolumeChange(val)}
+                          className="w-full"
+                        />
+                      </div>
+
+                      {/* 2. Virtual Mic (Party) */}
+                      <div className="space-y-1.5 pt-2.5 border-t border-white/[0.07]">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <button
+                            type="button"
+                            onClick={handleTogglePartyMute}
+                            className="flex items-center gap-1.5 text-zinc-200 hover:text-white font-medium cursor-pointer"
+                          >
+                            {isPartyMuted ? (
+                              <VolumeX size={13} className="text-rose-400" />
+                            ) : (
+                              <Radio size={13} className="text-accent" />
+                            )}
+                            <span>Virtual Mic (Party)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onPartyMicVolumeChange(100)}
+                            title="Click to reset to 100%"
+                            className={`font-mono text-[10.5px] tabular-nums px-1.5 py-0.5 -mr-1.5 rounded-md transition-colors cursor-pointer ${
+                              partyMicVolume !== 100
+                                ? 'text-white hover:bg-white/[0.1]'
+                                : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            {partyMicVolume}%
+                          </button>
+                        </div>
+                        <Slider
+                          min={0}
+                          max={200}
+                          step={1}
+                          value={partyMicVolume}
+                          fillColor={partyMicVolume > 100 ? '#f59e0b' : 'var(--accent-color)'}
+                          onChange={(val) => onPartyMicVolumeChange(val)}
+                          className="w-full"
+                        />
+                      </div>
+
+                      {/* 3. Your Real Voice */}
+                      {onMicProjectionVolumeChange && (
+                        <div className="space-y-1.5 pt-2.5 border-t border-white/[0.07]">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="flex items-center gap-1.5 text-zinc-200 font-medium">
+                              <Mic size={13} className="text-zinc-400" />
+                              <span>Your Voice (Mic)</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onMicProjectionVolumeChange(100)}
+                              title="Click to reset to 100%"
+                              className={`font-mono text-[10.5px] tabular-nums px-1.5 py-0.5 -mr-1.5 rounded-md transition-colors cursor-pointer ${
+                                micProjectionVolume !== 100
+                                  ? 'text-white hover:bg-white/[0.1]'
+                                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                              }`}
+                            >
+                              {micProjectionVolume}%
+                            </button>
+                          </div>
+                          <Slider
+                            min={0}
+                            max={200}
+                            step={1}
+                            value={micProjectionVolume}
+                            fillColor={micProjectionVolume > 100 ? '#f59e0b' : 'rgba(255, 255, 255, 0.85)'}
+                            onChange={(val) => onMicProjectionVolumeChange(val)}
+                            className="w-full"
+                          />
+                        </div>
+                      )}
+
+                      {/* Category Volumes */}
+                      {(onYoutubeVolumeChange || onVoiceClipVolumeChange || onLocalSoundVolumeChange) && (
+                        <div className="pt-2.5 border-t border-white/[0.08] space-y-2.5">
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                            Categories
+                          </span>
+
+                          {onYoutubeVolumeChange && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="flex items-center gap-1.5 text-zinc-200 font-medium">
+                                  <Tv size={12} className="text-accent" />
+                                  <span>YouTube Clips</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onYoutubeVolumeChange(100)}
+                                  title="Click to reset to 100%"
+                                  className={`font-mono text-[10.5px] tabular-nums px-1.5 py-0.5 -mr-1.5 rounded-md transition-colors cursor-pointer ${
+                                    youtubeVolume !== 100
+                                      ? 'text-white hover:bg-white/[0.1]'
+                                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                                  }`}
+                                >
+                                  {youtubeVolume}%
+                                </button>
+                              </div>
+                              <Slider
+                                min={0}
+                                max={200}
+                                step={1}
+                                value={youtubeVolume}
+                                fillColor={youtubeVolume > 100 ? '#f59e0b' : 'var(--accent-color)'}
+                                onChange={(val) => onYoutubeVolumeChange(val)}
+                                className="w-full"
+                              />
+                            </div>
+                          )}
+
+                          {onVoiceClipVolumeChange && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="flex items-center gap-1.5 text-zinc-200 font-medium">
+                                  <Scissors size={12} className="text-accent" />
+                                  <span>Voice Clips</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onVoiceClipVolumeChange(100)}
+                                  title="Click to reset to 100%"
+                                  className={`font-mono text-[10.5px] tabular-nums px-1.5 py-0.5 -mr-1.5 rounded-md transition-colors cursor-pointer ${
+                                    voiceClipVolume !== 100
+                                      ? 'text-white hover:bg-white/[0.1]'
+                                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                                  }`}
+                                >
+                                  {voiceClipVolume}%
+                                </button>
+                              </div>
+                              <Slider
+                                min={0}
+                                max={200}
+                                step={1}
+                                value={voiceClipVolume}
+                                fillColor={voiceClipVolume > 100 ? '#f59e0b' : 'var(--accent-color)'}
+                                onChange={(val) => onVoiceClipVolumeChange(val)}
+                                className="w-full"
+                              />
+                            </div>
+                          )}
+
+                          {onLocalSoundVolumeChange && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="flex items-center gap-1.5 text-zinc-200 font-medium">
+                                  <Music size={12} className="text-accent" />
+                                  <span>Sounds</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onLocalSoundVolumeChange(100)}
+                                  title="Click to reset to 100%"
+                                  className={`font-mono text-[10.5px] tabular-nums px-1.5 py-0.5 -mr-1.5 rounded-md transition-colors cursor-pointer ${
+                                    localSoundVolume !== 100
+                                      ? 'text-white hover:bg-white/[0.1]'
+                                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                                  }`}
+                                >
+                                  {localSoundVolume}%
+                                </button>
+                              </div>
+                              <Slider
+                                min={0}
+                                max={200}
+                                step={1}
+                                value={localSoundVolume}
+                                fillColor={localSoundVolume > 100 ? '#f59e0b' : 'var(--accent-color)'}
+                                onChange={(val) => onLocalSoundVolumeChange(val)}
+                                className="w-full"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1199,18 +1560,58 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                     onChange={(val) => handleVolumeChange(val)}
                     className="flex-1"
                   />
-                  <button
-                    type="button"
-                    onClick={() => handleVolumeChange(100)}
-                    title="Click to reset to 100%"
-                    className={`font-mono text-[11px] font-medium w-11 text-right tabular-nums px-1 py-0.5 -mr-1 rounded-md transition-colors cursor-pointer ${
-                      (selectedSound.volume ?? 100) !== 100
-                        ? 'text-white hover:bg-white/[0.1]'
-                        : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
-                    }`}
-                  >
-                    {selectedSound.volume ?? 100}%
-                  </button>
+                  {(() => {
+                    const cat = audioEngine.getSoundCategory(selectedSound);
+                    const catVol =
+                      cat === 'youtube'
+                        ? youtubeVolume
+                        : cat === 'clip'
+                        ? voiceClipVolume
+                        : localSoundVolume;
+                    const catDelta = catVol - 100;
+                    const catName =
+                      cat === 'youtube'
+                        ? 'YouTube Clips'
+                        : cat === 'clip'
+                        ? 'Voice Clips'
+                        : 'Sounds';
+                    const sndVol = selectedSound.volume ?? 100;
+                    const effVol = Math.round((sndVol * catVol) / 100);
+                    return (
+                      <div className="flex items-center gap-1 shrink-0 -mr-1">
+                        {catDelta !== 0 && (
+                          <span
+                            title={`${catName} mixer: ${catVol}% (${catDelta > 0 ? '+' : ''}${catDelta}%) · Effective: ${effVol}%`}
+                            className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-full border leading-none ${
+                              catDelta > 0
+                                ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25'
+                                : catVol === 0
+                                ? 'text-rose-400 bg-rose-500/10 border-rose-500/25'
+                                : 'text-amber-400 bg-amber-500/10 border-amber-500/25'
+                            }`}
+                          >
+                            {catDelta > 0 ? `+${catDelta}%` : `${catDelta}%`}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleVolumeChange(100)}
+                          title={
+                            catDelta !== 0
+                              ? `Sound: ${sndVol}% · ${catName}: ${catVol}% (Effective: ${effVol}%) · Click to reset to 100%`
+                              : 'Click to reset to 100%'
+                          }
+                          className={`font-mono text-[11px] font-medium min-w-[38px] text-right tabular-nums px-1 py-0.5 rounded-md transition-colors cursor-pointer ${
+                            sndVol !== 100
+                              ? 'text-white hover:bg-white/[0.1]'
+                              : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+                          }`}
+                        >
+                          {sndVol}%
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="p-2.5 bg-[#101014] rounded-[20px] border border-white/[0.07] flex items-center gap-2">

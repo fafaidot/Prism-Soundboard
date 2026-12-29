@@ -145,6 +145,7 @@ contextBridge.exposeInMainWorld('soundboardAPI', {
   saveRecordedVideoClip: (data) => ipcRenderer.invoke('save-recorded-video-clip', data),
   deleteVideoClip: (clipId) => ipcRenderer.invoke('delete-video-clip', clipId),
   renameVideoClip: (clipId, newTitle) => ipcRenderer.invoke('rename-video-clip', { clipId, newTitle }),
+  updateVideoClipGame: (clipId, newGame) => ipcRenderer.invoke('update-video-clip-game', { clipId, newGame }),
   toggleFavoriteVideoClip: (clipId) => ipcRenderer.invoke('toggle-favorite-video-clip', clipId),
   showItemInFolder: (filePath) => ipcRenderer.invoke('show-item-in-folder', filePath),
   copyFileToClipboard: (filePath) => ipcRenderer.invoke('copy-file-to-clipboard', filePath),

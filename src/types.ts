@@ -51,10 +51,11 @@ export interface AudioSettings {
   masterSpeakerVolume: number; // 0 - 100
   masterMicVolume: number; // 0 - 100
   micInputVolume: number; // 0 - 200 (Gain for your real voice)
+  youtubeVolume?: number; // 0 - 200 (Category volume for YouTube clips/tracks)
+  voiceClipVolume?: number; // 0 - 200 (Category volume for recorded/clipped voice clips)
+  localSoundVolume?: number; // 0 - 200 (Category volume for local audio files & TTS sounds)
   isNoiseGateEnabled?: boolean; // Silences background noise below threshold
   noiseGateThreshold?: number; // In dB (e.g. -39 dB)
-  voiceChangerEnabled?: boolean; // Real-time microphone voice changer
-  voicePitchSemitones?: number; // -12 to +12 semitones (0 = normal)
   panicHotkey: string; // default "Escape"
   repeatLastHotkey?: string; // default "F7" (Replay last played sound)
   overlayHotkey?: string; // default "F8" (In-game Always-On-Top Mini Overlay)
@@ -317,6 +318,7 @@ export interface SoundboardAPI {
   saveRecordedVideoClip?: (data: { base64: string; duration: number; title?: string; game?: string; width?: number; height?: number }) => Promise<VideoClipItem>;
   deleteVideoClip?: (clipId: string) => Promise<boolean>;
   renameVideoClip?: (clipId: string, newTitle: string) => Promise<boolean>;
+  updateVideoClipGame?: (clipId: string, newGame: string) => Promise<boolean>;
   toggleFavoriteVideoClip?: (clipId: string) => Promise<boolean>;
   showItemInFolder?: (filePath: string) => Promise<boolean>;
   copyFileToClipboard?: (filePath: string) => Promise<boolean>;
