@@ -16,7 +16,7 @@ import { VBCableSetupModal } from './components/VBCableSetupModal';
 import { PhoneRemoteModal } from './components/PhoneRemoteModal';
 import { audioEngine } from './services/audioEngine';
 import { videoClipper } from './services/videoClipper';
-import { SoundItem, AudioSettings, YouTubeSearchResult, VideoClipItem, RemoteServerStatus, PlaybackActor, ActivePlaybackEntry } from './types';
+import { SoundItem, AudioSettings, YouTubeSearchResult, DownloadedYouTubeAudio, VideoClipItem, RemoteServerStatus, PlaybackActor, ActivePlaybackEntry } from './types';
 import { ClipCard, ClipOriginRect } from './components/ClipCard';
 import { ReplayDeckBar } from './components/ReplayDeckBar';
 import { AnimatedFilterTabs } from './components/AnimatedFilterTabs';
@@ -983,12 +983,17 @@ export const App: React.FC = () => {
     }
   };
 
-  // Handle YouTube Download
-  const handleYouTubeDownload = async (item: YouTubeSearchResult, openTrimmer = false) => {
+  // Handle YouTube Download (reuses prefetched preview audio if already downloaded)
+  const handleYouTubeDownload = async (
+    item: YouTubeSearchResult,
+    openTrimmer = false,
+    prefetched?: DownloadedYouTubeAudio
+  ) => {
     if (!window.soundboardAPI) return;
 
     try {
-      const downloaded = await window.soundboardAPI.downloadYouTubeAudio(item.url, item.title);
+      const downloaded =
+        prefetched || (await window.soundboardAPI.downloadYouTubeAudio(item.url, item.title));
       const newSound: SoundItem = {
         id: `sound_${Date.now()}_${Math.random().toString(36).substring(7)}`,
         title: downloaded.title,
@@ -1024,6 +1029,7 @@ export const App: React.FC = () => {
       }
     } catch (err) {
       console.error('Download failed:', err);
+      throw err;
     }
   };
 

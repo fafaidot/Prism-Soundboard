@@ -12,6 +12,15 @@ contextBridge.exposeInMainWorld('soundboardAPI', {
   getTrendingMusic: () => ipcRenderer.invoke('get-trending-music'),
   downloadYouTubeAudio: (url, title) => ipcRenderer.invoke('download-youtube-audio', { url, title }),
   getYouTubePreviewUrl: (url) => ipcRenderer.invoke('get-youtube-preview-url', url),
+  onYouTubeDownloadProgress: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('youtube-download-progress', handler);
+    return () => ipcRenderer.removeListener('youtube-download-progress', handler);
+  },
+  getYouTubeAuthStatus: () => ipcRenderer.invoke('youtube-auth-status'),
+  signInYouTube: () => ipcRenderer.invoke('youtube-sign-in'),
+  signOutYouTube: () => ipcRenderer.invoke('youtube-sign-out'),
+  importYouTubeCookies: () => ipcRenderer.invoke('youtube-import-cookies'),
 
   // Local File import
   selectAudioFiles: () => ipcRenderer.invoke('select-audio-files'),

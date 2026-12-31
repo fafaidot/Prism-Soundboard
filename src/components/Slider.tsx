@@ -72,14 +72,35 @@ export const Slider: React.FC<SliderProps> = ({
     });
   }, [computeValueFromClientX]);
 
+  const valueRef = useRef(value);
+  valueRef.current = value;
+
   useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const handleGpStep = (e: Event) => {
+      if (disabled) return;
+      const dir = (e as CustomEvent<{ delta: number }>).detail?.delta || 0;
+      if (!dir) return;
+      const curMin = minRef.current;
+      const curMax = maxRef.current;
+      const span = curMax - curMin;
+      const curStep = stepRef.current > 0 ? stepRef.current : 1;
+      // Pick a comfortable controller step (~2.5%–5% for wide sliders like 0–200)
+      const delta = span >= 50 ? dir * Math.max(curStep, 5) : dir * Math.max(curStep, span / 25);
+      const decimals = (curStep.toString().split('.')[1] || '').length;
+      const next = Math.max(curMin, Math.min(curMax, Number((valueRef.current + delta).toFixed(decimals))));
+      onChangeRef.current(next);
+    };
+    el.addEventListener('gp-slider-step', handleGpStep);
     return () => {
+      el.removeEventListener('gp-slider-step', handleGpStep);
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
     };
-  }, []);
+  }, [disabled]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || e.button !== 0) return;
@@ -144,7 +165,7 @@ export const Slider: React.FC<SliderProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`group relative flex items-center h-4 cursor-pointer select-none touch-none ${
+      className={`group relative flex items-center h-4 cursor-pointer select-none touch-none outline-none focus:outline-none focus-visible:outline-none ${
         disabled ? 'opacity-40 pointer-events-none' : ''
       } ${className}`}
     >

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { SoundItem, ReproductionMode, YouTubeSearchResult, VideoClipItem } from '../types';
+import { SoundItem, ReproductionMode, YouTubeSearchResult, DownloadedYouTubeAudio, VideoClipItem } from '../types';
 import {
   Volume2,
   VolumeX,
@@ -43,6 +43,7 @@ import { VideoPlayerModal } from './VideoPlayerModal';
 import { AnimatedFilterTabs } from './AnimatedFilterTabs';
 import { Slider } from './Slider';
 import { formatSoundDisplayTitle } from '../utils/soundDisplay';
+import { PsButtonIcon } from './PsButtonIcon';
 
 interface InGameOverlayModalProps {
   isOpen: boolean;
@@ -79,7 +80,7 @@ interface InGameOverlayModalProps {
   onDeleteSound?: (soundId: string) => void;
   onDuplicateSound?: (sound: SoundItem) => void;
   onAddSound?: () => void;
-  onDownloadSound?: (result: YouTubeSearchResult) => Promise<void>;
+  onDownloadSound?: (result: YouTubeSearchResult, openTrimmer?: boolean, prefetched?: DownloadedYouTubeAudio) => Promise<void>;
   videoClips?: VideoClipItem[];
   onVideoClipsChange?: React.Dispatch<React.SetStateAction<VideoClipItem[]>>;
   onSoundAdded?: (sound: SoundItem) => void;
@@ -198,6 +199,22 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   const [isHudYouTubeOpen, setIsHudYouTubeOpen] = useState(false);
   const [isHudTrimmerOpen, setIsHudTrimmerOpen] = useState(false);
   const [isHudEditOpen, setIsHudEditOpen] = useState(false);
+  const [isGamepadActive, setIsGamepadActive] = useState(false);
+  const hudRootRef = useRef<HTMLDivElement | null>(null);
+  const focusedElRef = useRef<HTMLElement | null>(null);
+  const gpZoneRef = useRef<'grid' | 'properties' | 'bar'>('grid');
+  const soundsGridRef = useRef<HTMLDivElement | null>(null);
+  const gamepadStateRef = useRef<{
+    prevButtons: boolean[];
+    dirHeld: string | null;
+    dirNextRepeatMs: number;
+    lastVolStepMs: number;
+  }>({
+    prevButtons: [],
+    dirHeld: null,
+    dirNextRepeatMs: 0,
+    lastVolStepMs: 0,
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<'all' | 'favorites' | 'clips' | 'audio' | 'youtube'>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'alphabetical' | 'most_played' | 'duration'>('newest');
@@ -423,6 +440,358 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isStandaloneOverlay, activePlayingVideo, isHudYouTubeOpen, isHudTrimmerOpen, isHudEditOpen, onClose]);
 
+  // Controller navigation inside the overlay (D-Pad / Left Stick + PlayStation/Xbox buttons)
+  const gamepadRefs = useRef<any>({});
+
+  useEffect(() => {
+    if (!isOpen && !isStandaloneOverlay) return;
+    let rafId = 0;
+    gpZoneRef.current = 'grid';
+
+    const FILTERS: Array<'all' | 'favorites' | 'clips' | 'audio' | 'youtube'> = [
+      'all',
+      'favorites',
+      'clips',
+      'audio',
+      'youtube',
+    ];
+
+    const clearFocusAttr = () => {
+      if (focusedElRef.current) {
+        focusedElRef.current.removeAttribute('data-gp-focus');
+        focusedElRef.current = null;
+      }
+    };
+
+    const setFocusedEl = (el: HTMLElement | null) => {
+      clearFocusAttr();
+      if (!el || !el.isConnected) return;
+      el.setAttribute('data-gp-focus', 'true');
+      focusedElRef.current = el;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+
+      if (gpZoneRef.current === 'grid') {
+        const cardWrapper = el.closest('[data-gamepad-sound-id]') as HTMLElement | null;
+        const sndId = cardWrapper?.getAttribute('data-gamepad-sound-id');
+        if (sndId) setSelectedSoundId(sndId);
+      }
+    };
+
+    const getZoneRoot = (): HTMLElement | null => {
+      const openModal = document.querySelector('[data-hud-modal="true"]') as HTMLElement | null;
+      if (openModal) return openModal;
+      const root = hudRootRef.current;
+      if (!root) return null;
+      if (gpZoneRef.current === 'properties') {
+        return root.querySelector('[data-gp-zone="properties"]') as HTMLElement | null;
+      }
+      if (gpZoneRef.current === 'bar') {
+        return root.querySelector('[data-gp-zone="bar"]') as HTMLElement | null;
+      }
+      return soundsGridRef.current;
+    };
+
+    const getFocusableElements = (): HTMLElement[] => {
+      const zoneRoot = getZoneRoot();
+      if (!zoneRoot) return [];
+
+      if (!document.querySelector('[data-hud-modal="true"]') && gpZoneRef.current === 'grid') {
+        return Array.from(zoneRoot.querySelectorAll('[data-gamepad-sound-id]')) as HTMLElement[];
+      }
+
+      // Bottom bar: ONLY select the actual transport buttons (<, Play/Pause, >) — never the scrub bar or sliders!
+      if (!document.querySelector('[data-hud-modal="true"]') && gpZoneRef.current === 'bar') {
+        const transportRoot = (zoneRoot.querySelector('[data-gp-transport="true"]') as HTMLElement | null) || zoneRoot;
+        const nodes = Array.from(transportRoot.querySelectorAll('button:not(:disabled)')) as HTMLElement[];
+        return nodes.filter((el) => {
+          if (el.getAttribute('role') === 'slider') return false;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 6 || rect.height < 6) return false;
+          const style = window.getComputedStyle(el);
+          return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
+        });
+      }
+
+      const selector = [
+        'button:not(:disabled)',
+        '[role="slider"]:not([aria-disabled="true"])',
+        'input:not(:disabled)',
+      ].join(', ');
+      const nodes = Array.from(zoneRoot.querySelectorAll(selector)) as HTMLElement[];
+      return nodes.filter((el) => {
+        if (el.tabIndex === -1) return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 6 || rect.height < 6) return false;
+        const style = window.getComputedStyle(el);
+        if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') {
+          return false;
+        }
+        return true;
+      });
+    };
+
+    const focusGridSelected = () => {
+      gpZoneRef.current = 'grid';
+      const r = gamepadRefs.current;
+      if (r.selectedSoundId && soundsGridRef.current) {
+        const sel = soundsGridRef.current.querySelector(
+          `[data-gamepad-sound-id="${CSS.escape(r.selectedSoundId)}"]`
+        ) as HTMLElement | null;
+        if (sel) {
+          setFocusedEl(sel);
+          return sel;
+        }
+      }
+      const items = getFocusableElements();
+      const first = items[0] || null;
+      if (first) setFocusedEl(first);
+      return first;
+    };
+
+    const enterZone = (zone: 'grid' | 'properties' | 'bar') => {
+      if (zone === 'grid') {
+        focusGridSelected();
+        return;
+      }
+      gpZoneRef.current = zone;
+      const items = getFocusableElements();
+      if (items.length === 0) {
+        focusGridSelected();
+        return;
+      }
+      // Pick the best default control inside the target zone
+      let preferred: HTMLElement | null = null;
+      if (zone === 'properties') {
+        preferred = items.find((el) => el.getAttribute('role') === 'slider') || items[0];
+      } else if (zone === 'bar') {
+        preferred =
+          items.find((el) => el.getAttribute('aria-label') === 'Pause' || el.getAttribute('aria-label') === 'Play') ||
+          items.find((el) => el.getAttribute('role') === 'slider') ||
+          items[0];
+      }
+      setFocusedEl(preferred || items[0]);
+    };
+
+    const ensureInitialFocus = (): HTMLElement | null => {
+      const zoneRoot = getZoneRoot();
+      const cur = focusedElRef.current;
+      if (cur && cur.isConnected && zoneRoot && zoneRoot.contains(cur)) {
+        const rect = cur.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) return cur;
+      }
+      const items = getFocusableElements();
+      const first = items[0] || null;
+      if (first) setFocusedEl(first);
+      return first;
+    };
+
+    const moveSpatial = (dir: 'left' | 'right' | 'up' | 'down') => {
+      const cur = ensureInitialFocus();
+      if (!cur) return;
+
+      // Left/Right on a focused slider adjusts its value directly (Volume, Speed, Pitch, Progress bar, etc.)
+      if ((dir === 'left' || dir === 'right') && cur.getAttribute('role') === 'slider') {
+        cur.dispatchEvent(new CustomEvent('gp-slider-step', { detail: { delta: dir === 'right' ? 1 : -1 } }));
+        return;
+      }
+
+      const items = getFocusableElements();
+      const curRect = cur.getBoundingClientRect();
+      const cx = curRect.left + curRect.width / 2;
+      const cy = curRect.top + curRect.height / 2;
+
+      let bestEl: HTMLElement | null = null;
+      let bestScore = Infinity;
+
+      for (const el of items) {
+        if (el === cur) continue;
+        const rect = el.getBoundingClientRect();
+        const ex = rect.left + rect.width / 2;
+        const ey = rect.top + rect.height / 2;
+        const dx = ex - cx;
+        const dy = ey - cy;
+
+        let primary = 0;
+        let ortho = 0;
+        if (dir === 'right') {
+          if (dx <= 6) continue;
+          primary = dx;
+          ortho = Math.abs(dy);
+        } else if (dir === 'left') {
+          if (dx >= -6) continue;
+          primary = -dx;
+          ortho = Math.abs(dy);
+        } else if (dir === 'down') {
+          if (dy <= 6) continue;
+          primary = dy;
+          ortho = Math.abs(dx);
+        } else if (dir === 'up') {
+          if (dy >= -6) continue;
+          primary = -dy;
+          ortho = Math.abs(dx);
+        }
+
+        const overlapPenalty = ortho > Math.max(curRect.width, rect.width) ? ortho * 2.2 : ortho * 0.6;
+        const score = primary + overlapPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          bestEl = el;
+        }
+      }
+
+      if (bestEl) {
+        setFocusedEl(bestEl);
+      }
+    };
+
+    const handleAction = (action: string) => {
+      const r = gamepadRefs.current;
+      setIsGamepadActive(true);
+
+      if (action === 'OPEN_ADD') {
+        if (!r.isHudYouTubeOpen && !r.isHudTrimmerOpen && !r.isHudEditOpen && !r.activePlayingVideo) {
+          setIsHudYouTubeOpen(true);
+        }
+        return;
+      }
+
+      if (action === 'UP') moveSpatial('up');
+      else if (action === 'DOWN') moveSpatial('down');
+      else if (action === 'LEFT') moveSpatial('left');
+      else if (action === 'RIGHT') moveSpatial('right');
+      else if (action === 'CONFIRM') {
+        const cur = ensureInitialFocus();
+        if (!cur) return;
+        const sndId = cur.getAttribute('data-gamepad-sound-id');
+        if (sndId) {
+          const target = r.filteredSounds.find((s: SoundItem) => s.id === sndId);
+          if (target) r.onPlaySound(target);
+        } else if (cur.tagName === 'INPUT') {
+          cur.focus();
+        } else if (cur.getAttribute('role') === 'slider') {
+          cur.dispatchEvent(new CustomEvent('gp-slider-step', { detail: { delta: 1 } }));
+        } else {
+          cur.click();
+        }
+      } else if (action === 'BACK') {
+        // Blur any focused text input so Circle always closes modals cleanly
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+          activeEl.blur();
+        }
+        if (r.activePlayingVideo) {
+          setActivePlayingVideo(null);
+          setOpenVideoInTrimMode(false);
+        } else if (r.isHudYouTubeOpen) {
+          setIsHudYouTubeOpen(false);
+        } else if (r.isHudTrimmerOpen) {
+          setIsHudTrimmerOpen(false);
+        } else if (r.isHudEditOpen) {
+          setIsHudEditOpen(false);
+        } else if (gpZoneRef.current !== 'grid') {
+          focusGridSelected();
+        } else {
+          // Reset cleanly back to grid whenever closing overlay
+          gpZoneRef.current = 'grid';
+          clearFocusAttr();
+          r.onClose();
+        }
+      } else if (action === 'STOP') {
+        // Square toggles Properties zone
+        if (r.activeHudView === 'sounds' && r.selectedSound) {
+          enterZone(gpZoneRef.current === 'properties' ? 'grid' : 'properties');
+        }
+      } else if (action === 'FAV') {
+        // Triangle toggles Bottom Playback / Progress Bar zone
+        enterZone(gpZoneRef.current === 'bar' ? 'grid' : 'bar');
+      } else if (action === 'TAB_PREV' || action === 'TAB_NEXT') {
+        const curIdx = FILTERS.indexOf(r.activeFilter);
+        const delta = action === 'TAB_NEXT' ? 1 : -1;
+        const nextIdx = (curIdx + delta + FILTERS.length) % FILTERS.length;
+        setActiveFilter(FILTERS[nextIdx]);
+      } else if ((action === 'VOL_UP' || action === 'VOL_DOWN') && r.onPartyMicVolumeChange) {
+        const delta = action === 'VOL_UP' ? 5 : -5;
+        const nextVol = Math.max(0, Math.min(200, (r.partyMicVolume ?? 100) + delta));
+        r.onPartyMicVolumeChange(nextVol);
+      }
+    };
+
+    const poll = () => {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = Array.from(pads).find((p) => p && p.connected);
+      const st = gamepadStateRef.current;
+
+      if (pad) {
+        const now = performance.now();
+        const pressed = pad.buttons.map((b) => !!b?.pressed);
+        const justPressed = (i: number) => !!pressed[i] && !st.prevButtons[i];
+
+        // D-Pad Up opens the Add Sound menu; Left Stick handles navigation
+        if (justPressed(12)) handleAction('OPEN_ADD');
+
+        const lx = pad.axes[0] || 0;
+        const ly = pad.axes[1] || 0;
+        let dir: 'left' | 'right' | 'up' | 'down' | null = null;
+        if (ly < -0.55) dir = 'up';
+        else if (ly > 0.55) dir = 'down';
+        else if (lx < -0.55) dir = 'left';
+        else if (lx > 0.55) dir = 'right';
+
+        if (dir) {
+          if (dir !== st.dirHeld) {
+            handleAction(dir.toUpperCase());
+            st.dirHeld = dir;
+            st.dirNextRepeatMs = now + 280;
+          } else if (now >= st.dirNextRepeatMs) {
+            handleAction(dir.toUpperCase());
+            st.dirNextRepeatMs = now + 110;
+          }
+        } else {
+          st.dirHeld = null;
+        }
+
+        if (justPressed(0)) handleAction('CONFIRM');
+        if (justPressed(1)) handleAction('BACK');
+        if (justPressed(2)) handleAction('STOP');
+        if (justPressed(3)) handleAction('FAV');
+        if (justPressed(4)) handleAction('TAB_PREV');
+        if (justPressed(5)) handleAction('TAB_NEXT');
+
+        const l2 = pad.buttons[6]?.value ?? 0;
+        const r2 = pad.buttons[7]?.value ?? 0;
+        if ((l2 > 0.5 || r2 > 0.5) && now - st.lastVolStepMs > 120) {
+          st.lastVolStepMs = now;
+          handleAction(r2 > 0.5 ? 'VOL_UP' : 'VOL_DOWN');
+        }
+
+        st.prevButtons = pressed;
+      } else if (st.prevButtons.length > 0) {
+        st.prevButtons = [];
+        st.dirHeld = null;
+      }
+
+      rafId = requestAnimationFrame(poll);
+    };
+
+    const onDisconnect = () => setIsGamepadActive(false);
+    window.addEventListener('gamepaddisconnected', onDisconnect);
+    rafId = requestAnimationFrame(poll);
+
+    const cleanupNative = window.soundboardAPI?.onIpcCommand
+      ? window.soundboardAPI.onIpcCommand('controller-input', (action: string) => {
+          handleAction(action);
+        })
+      : () => {};
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('gamepaddisconnected', onDisconnect);
+      cleanupNative();
+      gpZoneRef.current = 'grid';
+      clearFocusAttr();
+    };
+  }, [isOpen, isStandaloneOverlay]);
+
   if (!isOpen && !isStandaloneOverlay) return null;
 
   const hasActiveSounds = activeSoundIds.length > 0;
@@ -547,8 +916,35 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   ];
   const activeModeIdx = Math.max(0, playbackModes.findIndex((m) => m.id === selectedMode));
 
+  gamepadRefs.current = {
+    filteredSounds,
+    selectedSoundId,
+    selectedSound,
+    activeFloatingSound,
+    isFloatingSoundPlaying,
+    activeFilter,
+    activeHudView,
+    partyMicVolume,
+    selectedMode,
+    playbackModes,
+    onPlaySound,
+    onStopAll,
+    onClose,
+    onUpdateSound,
+    onPartyMicVolumeChange,
+    handleVolumeChange,
+    handleSpeedChange,
+    handlePitchChange,
+    handleModeChange,
+    activePlayingVideo,
+    isHudYouTubeOpen,
+    isHudTrimmerOpen,
+    isHudEditOpen,
+  };
+
   return (
     <div
+      ref={hudRootRef}
       onClick={(e) => {
         if (e.target === e.currentTarget && !isHudTrimmerOpen && !isHudYouTubeOpen && !isHudEditOpen && !activePlayingVideo) {
           onClose();
@@ -739,6 +1135,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
               >
                 <Plus size={14} strokeWidth={2.25} className="transition-transform duration-250 group-hover:rotate-90" />
                 <span>Add sound</span>
+                {isGamepadActive && <PsButtonIcon type="dpad-up" size={14} className="ml-0.5 opacity-90" />}
               </button>
             )}
 
@@ -759,18 +1156,22 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             {/* Filter + Sort Row — Matches Main App */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3 shrink-0">
               {activeHudView === 'sounds' ? (
-                <AnimatedFilterTabs
-                  ariaLabel="Overlay filters"
-                  tabs={[
-                    { id: 'all', label: 'All' },
-                    { id: 'favorites', label: 'Favorites' },
-                    { id: 'clips', label: 'Clips' },
-                    { id: 'audio', label: 'Audio' },
-                    { id: 'youtube', label: 'YouTube' },
-                  ]}
-                  activeId={activeFilter}
-                  onChange={(id) => setActiveFilter(id)}
-                />
+                <div className="flex items-center gap-2">
+                  {isGamepadActive && <PsButtonIcon type="l1" />}
+                  <AnimatedFilterTabs
+                    ariaLabel="Overlay filters"
+                    tabs={[
+                      { id: 'all', label: 'All' },
+                      { id: 'favorites', label: 'Favorites' },
+                      { id: 'clips', label: 'Clips' },
+                      { id: 'audio', label: 'Audio' },
+                      { id: 'youtube', label: 'YouTube' },
+                    ]}
+                    activeId={activeFilter}
+                    onChange={(id) => setActiveFilter(id)}
+                  />
+                  {isGamepadActive && <PsButtonIcon type="r1" />}
+                </div>
               ) : (
                 <AnimatedFilterTabs
                   ariaLabel="Video filters"
@@ -844,6 +1245,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             {/* Content Grid: Sounds or Video Clips */}
             {activeHudView === 'sounds' ? (
               <div
+                ref={soundsGridRef}
                 className={
                   cardSize === 'compact'
                     ? 'flex-1 overflow-y-auto px-5 pb-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 content-start auto-rows-max items-start'
@@ -856,16 +1258,21 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                   </div>
                 ) : (
                   filteredSounds.map((sound) => (
-                    <SoundCard
+                    <div
                       key={sound.id}
-                      sound={sound}
-                      compact={cardSize === 'compact'}
-                      isSelected={selectedSoundId === sound.id}
-                      isPlaying={activeSoundIds.includes(sound.id)}
-                      accentColor={accent}
-                      onSelect={() => setSelectedSoundId(sound.id)}
-                      onPlay={() => onPlaySound(sound)}
-                    />
+                      data-gamepad-sound-id={sound.id}
+                      className="rounded-2xl transition-all duration-150"
+                    >
+                      <SoundCard
+                        sound={sound}
+                        compact={cardSize === 'compact'}
+                        isSelected={selectedSoundId === sound.id}
+                        isPlaying={activeSoundIds.includes(sound.id)}
+                        accentColor={accent}
+                        onSelect={() => setSelectedSoundId(sound.id)}
+                        onPlay={() => onPlaySound(sound)}
+                      />
+                    </div>
                   ))
                 )}
               </div>
@@ -1002,39 +1409,39 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
             })()}
 
             {/* Floating Bottom Bar — Matches BottomToolbar.tsx */}
-            <div className="w-full px-3 pb-3 pt-1 select-none shrink-0 z-20">
+            <div data-gp-zone="bar" className="w-full px-3 pb-3 pt-1 select-none shrink-0 z-20">
               <div className="w-full h-12 bg-[#0e0e11] frosted-bottom-pill border border-white/[0.085] rounded-[20px] px-4 flex items-center justify-between gap-3">
-                {/* Left: Headphones, Voice & Expandable Volume Mixer */}
+                {/* Left: Virtual Mic (Party), Voice & Expandable Volume Mixer */}
                 <div ref={volumeMixerRef} className="relative flex items-center gap-2.5 shrink-0">
-                  <div className="flex items-center gap-1.5" title="Headphones volume (what you hear)">
+                  <div className="flex items-center gap-1.5" title="Virtual Mic (Party) volume (what others hear)">
                     <button
                       type="button"
-                      onClick={handleToggleSpeakerMute}
-                      aria-label={isSpeakerMuted ? 'Unmute headphones' : 'Mute headphones'}
+                      onClick={handleTogglePartyMute}
+                      aria-label={isPartyMuted ? 'Unmute virtual mic' : 'Mute virtual mic'}
                       className="text-zinc-400 hover:text-white transition-colors shrink-0 cursor-pointer"
                     >
-                      {isSpeakerMuted ? <VolumeX size={14} className="text-rose-400" /> : <Headphones size={14} />}
+                      {isPartyMuted ? <VolumeX size={14} className="text-rose-400" /> : <Radio size={14} />}
                     </button>
                     <Slider
                       min={0}
                       max={200}
                       step={1}
-                      value={speakerVolume}
+                      value={partyMicVolume}
                       fillColor="rgba(255, 255, 255, 0.85)"
-                      onChange={(val) => onSpeakerVolumeChange(val)}
+                      onChange={(val) => onPartyMicVolumeChange?.(val)}
                       className="w-20"
                     />
                     <button
                       type="button"
-                      onClick={() => onSpeakerVolumeChange(100)}
+                      onClick={() => onPartyMicVolumeChange?.(100)}
                       title="Click to reset to 100%"
                       className={`font-mono text-[10.5px] font-medium min-w-[34px] text-right tabular-nums px-1 py-0.5 rounded-md transition-colors cursor-pointer ${
-                        speakerVolume !== 100
+                        partyMicVolume !== 100
                           ? 'text-zinc-200 hover:text-white hover:bg-white/[0.1]'
                           : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
                       }`}
                     >
-                      {speakerVolume}%
+                      {partyMicVolume}%
                     </button>
                   </div>
 
@@ -1373,7 +1780,8 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div data-gp-transport="true" className="flex items-center gap-1 shrink-0">
+                    {isGamepadActive && <PsButtonIcon type="triangle" size={14} className="mr-0.5" />}
                     <button
                       type="button"
                       onClick={() => {
@@ -1452,7 +1860,19 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
 
           {/* Right Inspector Sidebar — Matches ControlPanel.tsx (Sounds view only) */}
           {activeHudView === 'sounds' && (selectedSound ? (
-            <aside className="w-[296px] min-w-[296px] h-full bg-[#09090b] border-l border-white/[0.065] flex flex-col overflow-y-auto p-3.5 select-none gap-3.5 shrink-0">
+            <aside data-gp-zone="properties" className="w-[296px] min-w-[296px] h-full bg-[#09090b] border-l border-white/[0.065] flex flex-col overflow-y-auto p-3.5 select-none gap-3.5 shrink-0">
+              {isGamepadActive && (
+                <div className="flex items-center justify-between px-1 -mb-1 text-[10.5px] text-zinc-400 font-medium">
+                  <span className="flex items-center gap-1.5">
+                    <PsButtonIcon type="square" size={14} />
+                    <span>Properties</span>
+                  </span>
+                  <span className="flex items-center gap-1 text-zinc-500">
+                    <PsButtonIcon type="circle" size={13} />
+                    <span>Back</span>
+                  </span>
+                </div>
+              )}
               {/* Top Utility Row */}
               <div className="grid grid-cols-4 gap-1.5">
                 <button
@@ -1756,8 +2176,8 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
           isHUD={true}
           onClose={() => setIsHudYouTubeOpen(false)}
           accentColor={accent}
-          onDownloadSound={async (res) => {
-            if (onDownloadSound) await onDownloadSound(res);
+          onDownloadSound={async (res, openTrimmer, prefetched) => {
+            if (onDownloadSound) await onDownloadSound(res, openTrimmer, prefetched);
           }}
         />
       )}

@@ -83,7 +83,13 @@ export const AddSoundSheet: React.FC<AddSoundSheetProps> = ({
       setAddedIds((prev) => ({ ...prev, [item.id]: true }));
       navigator.vibrate?.(15);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Download failed');
+      const raw = String(err?.message || 'Download failed');
+      const cleaned = raw.replace(/^YOUTUBE_AUTH_REQUIRED:\s*/i, '');
+      setErrorMsg(
+        raw.includes('YOUTUBE_AUTH_REQUIRED')
+          ? 'YouTube asked to sign in on your PC. Open YouTube Search in Prism on your PC and click "Sign in to YouTube".'
+          : cleaned || 'Download failed'
+      );
     } finally {
       setDownloadingId(null);
     }

@@ -8,8 +8,8 @@ import {
   Plus,
   Lock,
   Star,
-  Volume2,
   VolumeX,
+  Radio,
   Play,
   Pause,
   Trash2,
@@ -157,9 +157,9 @@ export const MobileApp: React.FC = () => {
   const longPressTriggeredRef = useRef(false);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Interactive scrub bar & quick mute memory
+  // Interactive scrub bar & quick mute memory (Virtual Mic / Party volume)
   const [scrubProgress, setScrubProgress] = useState<number | null>(null);
-  const [prevSpeakerVolume, setPrevSpeakerVolume] = useState<number>(100);
+  const [prevMicVolume, setPrevMicVolume] = useState<number>(100);
   const scrubTrackRef = useRef<HTMLDivElement | null>(null);
   const lastSeekSentRef = useRef<number>(0);
 
@@ -1534,45 +1534,60 @@ export const MobileApp: React.FC = () => {
               )}
 
               {canControlVolume ? (
-                <div className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-white/[0.05] border border-white/[0.09] flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const isMuted = settings.masterSpeakerVolume === 0;
-                      const nextVol = isMuted ? (prevSpeakerVolume > 0 ? prevSpeakerVolume : 100) : 0;
-                      if (!isMuted) setPrevSpeakerVolume(settings.masterSpeakerVolume || 100);
-                      setSettings((prev) => ({ ...prev, masterSpeakerVolume: nextVol, masterMicVolume: nextVol }));
-                      updateSettings(token, { masterSpeakerVolume: nextVol }).catch(() => {});
-                    }}
-                    aria-label={settings.masterSpeakerVolume === 0 ? 'Unmute soundboard' : 'Mute soundboard'}
-                    className="text-slate-200 hover:text-white cursor-pointer shrink-0"
-                  >
-                    {settings.masterSpeakerVolume === 0 ? (
-                      <VolumeX size={14} className="text-rose-400" />
-                    ) : (
-                      <Volume2 size={14} style={{ color: 'var(--accent)' }} />
-                    )}
-                  </button>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={settings.masterSpeakerVolume}
-                    aria-label="Soundboard Volume"
-                    style={{
-                      background: `linear-gradient(to right, var(--accent) ${settings.masterSpeakerVolume}%, rgba(255,255,255,0.14) ${settings.masterSpeakerVolume}%)`,
-                    }}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setSettings((prev) => ({ ...prev, masterSpeakerVolume: val, masterMicVolume: val }));
-                      updateSettings(token, { masterSpeakerVolume: val }).catch(() => {});
-                    }}
-                    className="prism-range-compact flex-1 min-w-0 cursor-pointer"
-                  />
-                  <span className="font-mono-tabular text-[10.5px] font-bold text-slate-200 w-8 text-right shrink-0">
-                    {settings.masterSpeakerVolume}%
-                  </span>
-                </div>
+                (() => {
+                  const micVol = typeof settings.masterMicVolume === 'number' ? settings.masterMicVolume : 100;
+                  const micFillPct = Math.min(100, Math.max(0, (micVol / 200) * 100));
+                  return (
+                    <div className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-white/[0.05] border border-white/[0.09] flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const isMuted = micVol === 0;
+                          const nextVol = isMuted ? (prevMicVolume > 0 ? prevMicVolume : 100) : 0;
+                          if (!isMuted) setPrevMicVolume(micVol || 100);
+                          setSettings((prev) => ({ ...prev, masterMicVolume: nextVol }));
+                          updateSettings(token, { masterMicVolume: nextVol }).catch(() => {});
+                        }}
+                        aria-label={micVol === 0 ? 'Unmute Virtual Mic (Party)' : 'Mute Virtual Mic (Party)'}
+                        title={micVol === 0 ? 'Unmute Virtual Mic (Party)' : 'Mute Virtual Mic (Party)'}
+                        className="text-slate-200 hover:text-white cursor-pointer shrink-0"
+                      >
+                        {micVol === 0 ? (
+                          <VolumeX size={14} className="text-rose-400" />
+                        ) : (
+                          <Radio size={14} style={{ color: 'var(--accent)' }} />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={200}
+                        value={micVol}
+                        aria-label="Virtual Mic (Party) Volume"
+                        style={{
+                          background: `linear-gradient(to right, var(--accent) ${micFillPct}%, rgba(255,255,255,0.14) ${micFillPct}%)`,
+                        }}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setSettings((prev) => ({ ...prev, masterMicVolume: val }));
+                          updateSettings(token, { masterMicVolume: val }).catch(() => {});
+                        }}
+                        className="prism-range-compact flex-1 min-w-0 cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettings((prev) => ({ ...prev, masterMicVolume: 100 }));
+                          updateSettings(token, { masterMicVolume: 100 }).catch(() => {});
+                        }}
+                        title="Virtual Mic (Party) volume — tap to reset to 100%"
+                        className="font-mono-tabular text-[10.5px] font-bold text-slate-200 hover:text-white w-9 text-right shrink-0 cursor-pointer"
+                      >
+                        {micVol}%
+                      </button>
+                    </div>
+                  );
+                })()
               ) : (
                 <div className="flex-1" />
               )}

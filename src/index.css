@@ -538,6 +538,14 @@ input, textarea, select {
   animation: prism-play-ring 1.6s ease-out infinite;
 }
 
+[data-gp-focus="true"] {
+  outline: 2px solid var(--accent-color, #38bdf8) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent-color, #38bdf8) 45%, transparent) !important;
+  position: relative;
+  z-index: 30;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

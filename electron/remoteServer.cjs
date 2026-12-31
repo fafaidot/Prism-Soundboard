@@ -1573,13 +1573,18 @@ class RemoteServer {
       return this.sendJson(res, 201, { sound: this.sanitizeSound(created) });
     }
 
-    // Remote soundboard volume (Owner or permitted Friend) / clip duration settings (Owner only); host mic/voice volume stripped
+    // Remote virtual mic / soundboard volume (Owner or permitted Friend) / clip duration settings (Owner only); host voice mic gain stripped
     if (method === 'PATCH' && pathname === '/api/settings') {
       const isOwner = auth.session.role === 'owner';
       if (!isOwner && !this.requirePermission(res, auth, 'canControlVolume')) return;
       const rawPatch = await this.readJsonBody(req);
       const safePatch = {};
-      if (typeof rawPatch.masterSpeakerVolume === 'number') safePatch.masterSpeakerVolume = rawPatch.masterSpeakerVolume;
+      if (typeof rawPatch.masterMicVolume === 'number') {
+        safePatch.masterMicVolume = Math.max(0, Math.min(200, Math.round(rawPatch.masterMicVolume)));
+      }
+      if (typeof rawPatch.masterSpeakerVolume === 'number') {
+        safePatch.masterSpeakerVolume = Math.max(0, Math.min(200, Math.round(rawPatch.masterSpeakerVolume)));
+      }
       if (isOwner) {
         if (typeof rawPatch.recordDuration === 'number') safePatch.recordDuration = rawPatch.recordDuration;
         if (typeof rawPatch.videoClipDuration === 'number') safePatch.videoClipDuration = rawPatch.videoClipDuration;

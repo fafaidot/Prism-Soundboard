@@ -143,43 +143,43 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   return (
     <div className="w-full px-3 pb-3 pt-1 select-none shrink-0">
       <div className="w-full h-12 bg-[#0e0e11] frosted-bottom-pill border border-white/[0.085] rounded-[20px] px-4 flex items-center justify-between gap-3">
-        {/* Left: Headphones, Voice & Expandable Volume Mixer */}
+        {/* Left: Virtual Mic (Party), Voice & Expandable Volume Mixer */}
         <div ref={mixerRef} className="relative flex items-center gap-2.5 shrink-0">
-          <div className="flex items-center gap-1.5" title="Headphones volume (what you hear)">
+          <div className="flex items-center gap-1.5" title="Virtual Mic (Party) volume (what others hear)">
             <button
               type="button"
-              onClick={handleToggleMute}
-              aria-label={isMuted ? 'Unmute headphones' : 'Mute headphones'}
+              onClick={handleTogglePartyMute}
+              aria-label={isPartyMuted ? 'Unmute virtual mic' : 'Mute virtual mic'}
               className="text-zinc-400 hover:text-white transition-colors flex-shrink-0"
             >
-              {isMuted ? <VolumeX size={14} className="text-rose-400" /> : <Headphones size={14} />}
+              {isPartyMuted ? <VolumeX size={14} className="text-rose-400" /> : <Radio size={14} />}
             </button>
             <Slider
               min={0}
               max={200}
               step={1}
-              value={speakerVolume}
+              value={partyMicVolume}
               fillColor="rgba(255, 255, 255, 0.85)"
               onChange={(val) => {
-                audioEngine.setMasterSpeakerVolume(val);
-                onSpeakerVolumeChange(val);
+                audioEngine.setMasterMicVolume(val);
+                onPartyMicVolumeChange?.(val);
               }}
               className="w-20"
             />
             <button
               type="button"
               onClick={() => {
-                audioEngine.setMasterSpeakerVolume(100);
-                onSpeakerVolumeChange(100);
+                audioEngine.setMasterMicVolume(100);
+                onPartyMicVolumeChange?.(100);
               }}
               title="Click to reset to 100%"
               className={`font-mono text-[10.5px] font-medium min-w-[34px] text-right shrink-0 tabular-nums px-1 py-0.5 rounded-md transition-colors cursor-pointer ${
-                speakerVolume !== 100
+                partyMicVolume !== 100
                   ? 'text-zinc-200 hover:text-white hover:bg-white/[0.1]'
                   : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
               }`}
             >
-              {speakerVolume}%
+              {partyMicVolume}%
             </button>
           </div>
 

@@ -41,6 +41,15 @@ export interface YouTubeSearchResult {
   url: string;
 }
 
+export interface DownloadedYouTubeAudio {
+  filePath: string;
+  audioData: string;
+  thumbnail: string;
+  duration: number;
+  title: string;
+  author: string;
+}
+
 export interface AudioSettings {
   inputDeviceId: string; // Real Physical Microphone (e.g. Headset Mic)
   primaryDeviceId: string; // Personal Monitor (Headphones / Speakers)
@@ -212,6 +221,13 @@ export interface SoundboardAPI {
     author: string;
   }>;
   getYouTubePreviewUrl: (url: string) => Promise<string | null>;
+  onYouTubeDownloadProgress?: (
+    callback: (payload: { url: string; percent: number; stage: 'starting' | 'downloading' | 'processing' | 'done' | 'error' }) => void
+  ) => () => void;
+  getYouTubeAuthStatus?: () => Promise<{ signedIn: boolean }>;
+  signInYouTube?: () => Promise<{ signedIn: boolean }>;
+  signOutYouTube?: () => Promise<{ signedIn: boolean }>;
+  importYouTubeCookies?: () => Promise<{ signedIn: boolean; canceled?: boolean; error?: string }>;
 
   // Local File import
   selectAudioFiles: () => Promise<Array<{

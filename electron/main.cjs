@@ -75,6 +75,7 @@ let mainWindow = null;
 let overlayWindow = null;
 let tray = null;
 let hookProcess = null;
+let controllerHookProcess = null;
 const registeredHotkeys = new Map(); // normalizedKey -> soundId
 const lastHotkeyTriggerTime = new Map(); // normalizedKey -> timestamp (for debounce)
 let panicHotkey = 'Escape';
@@ -176,6 +177,7 @@ function startGlobalKeyHook() {
           if (!app.isQuitting && !hookProcess) {
             console.log('[GlobalKeyHook] Auto-restarting keyboard hook...');
             startGlobalKeyHook();
+    startControllerHook();
           }
         }, 1500);
       }
@@ -184,6 +186,67 @@ function startGlobalKeyHook() {
     console.log('[GlobalKeyHook] Low-level keyboard hook process started.');
   } catch (err) {
     console.warn('[GlobalKeyHook] Error starting hook:', err);
+  }
+}
+
+function startControllerHook() {
+  if (controllerHookProcess) {
+    try {
+      controllerHookProcess.kill();
+    } catch (e) {}
+    controllerHookProcess = null;
+  }
+
+  const localHook = path.join(__dirname, '../bin/ControllerHook.exe');
+  const resHook = path.join(process.resourcesPath || '', 'bin/ControllerHook.exe');
+  const hookExe = fs.existsSync(localHook) ? localHook : fs.existsSync(resHook) ? resHook : null;
+  if (!hookExe) {
+    console.warn('[ControllerHook] Not found at local or resources path');
+    return;
+  }
+
+  try {
+    controllerHookProcess = spawn(hookExe, [], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let buffer = '';
+    controllerHookProcess.stdout.on('data', (chunk) => {
+      buffer += chunk.toString();
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (let rawLine of lines) {
+        const line = rawLine.trim();
+        if (line === 'PS_DOUBLE_TAP') {
+          console.log('[ControllerHook] PS/Guide button double-tap detected -> toggling overlay');
+          toggleOverlayWindow();
+        } else if (line.startsWith('CTRL:')) {
+          const action = line.substring(5).trim();
+          if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible()) {
+            overlayWindow.webContents.send('controller-input', action);
+          } else if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('controller-input', action);
+          }
+        } else if (line === 'READY') {
+          console.log('[ControllerHook] Ready. Listening for PS/Guide button double-tap.');
+        }
+      }
+    });
+
+    controllerHookProcess.stderr.on('data', (chunk) => {
+      console.warn('[ControllerHook stderr]', chunk.toString().trim());
+    });
+
+    controllerHookProcess.on('exit', (code, signal) => {
+      console.warn(`[ControllerHook] Process exited with code ${code}, signal ${signal}`);
+      controllerHookProcess = null;
+      if (!app.isQuitting) {
+        setTimeout(() => {
+          if (!app.isQuitting && !controllerHookProcess) {
+            startControllerHook();
+          }
+        }, 2500);
+      }
+    });
+  } catch (err) {
+    console.warn('[ControllerHook] Error starting hook:', err);
   }
 }
 
@@ -933,6 +996,7 @@ public class CoreAudioHelper {
     createOverlayWindow(); // Pre-warm transparent overlay immediately so in-game launch is instant with zero stutter!
     createTray();
     startGlobalKeyHook();
+    startControllerHook();
     startVideosDirectoryWatcher();
     initRemoteServer().catch((err) => console.error('[RemoteServer] Init failed:', err));
 
@@ -981,6 +1045,12 @@ public class CoreAudioHelper {
         hookProcess.kill();
       } catch (e) {}
       hookProcess = null;
+    }
+    if (controllerHookProcess) {
+      try {
+        controllerHookProcess.kill();
+      } catch (e) {}
+      controllerHookProcess = null;
     }
     globalShortcut.unregisterAll();
   });
@@ -1556,6 +1626,47 @@ ipcMain.handle('save-settings', async (_event, settings) => {
   }
 });
 
+function parseYtDlpEntries(output, defaultChannel = 'YouTube', fallbackUrl = '') {
+  const results = [];
+  const lines = (output || '').split('\n');
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    try {
+      const item = JSON.parse(line);
+      const sec = item.duration || 0;
+      const mins = Math.floor(sec / 60);
+      const secs = Math.floor(sec % 60);
+      const durationStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+
+      let thumb = item.thumbnail || '';
+      if (!thumb && item.thumbnails && item.thumbnails.length > 0) {
+        thumb = item.thumbnails[item.thumbnails.length - 1].url;
+      } else if (!thumb && item.id && defaultChannel === 'YouTube') {
+        thumb = `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`;
+      }
+
+      const itemUrl =
+        item.webpage_url ||
+        (item.url && String(item.url).startsWith('http') ? item.url : '') ||
+        (item.id && defaultChannel === 'YouTube' ? `https://www.youtube.com/watch?v=${item.id}` : fallbackUrl);
+
+      if (!itemUrl) continue;
+
+      results.push({
+        id: item.id || `yt_${Date.now()}_${Math.random().toString(36).substring(7)}`,
+        title: item.title || 'Unknown Title',
+        channel: item.channel || item.uploader || defaultChannel,
+        duration: item.duration_string || durationStr,
+        durationSec: sec,
+        thumbnail: thumb,
+        url: itemUrl,
+      });
+    } catch (err) {}
+  }
+  return results;
+}
+
 function performYouTubeSearch(query) {
   return new Promise((resolve) => {
     if (!query || !query.trim()) {
@@ -1582,37 +1693,7 @@ function performYouTubeSearch(query) {
     });
 
     child.on('close', () => {
-      const results = [];
-      const lines = output.split('\n');
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          const item = JSON.parse(line);
-          const sec = item.duration || 0;
-          const mins = Math.floor(sec / 60);
-          const secs = Math.floor(sec % 60);
-          const durationStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-
-          let thumb = '';
-          if (item.thumbnails && item.thumbnails.length > 0) {
-            thumb = item.thumbnails[item.thumbnails.length - 1].url;
-          } else if (item.id) {
-            thumb = `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`;
-          }
-
-          results.push({
-            id: item.id || `yt_${Date.now()}_${Math.random().toString(36).substring(7)}`,
-            title: item.title || 'Unknown Title',
-            channel: item.channel || item.uploader || 'YouTube',
-            duration: item.duration_string || durationStr,
-            durationSec: sec,
-            thumbnail: thumb,
-            url: item.url || item.webpage_url || (item.id ? `https://www.youtube.com/watch?v=${item.id}` : query),
-          });
-        } catch (err) {}
-      }
-      resolve(results);
+      resolve(parseYtDlpEntries(output, 'YouTube', query));
     });
 
     child.on('error', (err) => {
@@ -1721,38 +1802,216 @@ function performTrendingYouTube() {
   });
 }
 
+// Locate YouTube cookies file stored in Prism userData
+function getYouTubeCookiesPath() {
+  return path.join(app.getPath('userData'), 'youtube_cookies.txt');
+}
+
+function hasValidYouTubeCookies() {
+  try {
+    const p = getYouTubeCookiesPath();
+    if (!fs.existsSync(p)) return false;
+    const content = fs.readFileSync(p, 'utf8');
+    return (
+      content.length > 64 &&
+      /(youtube\.com|google\.com)/i.test(content) &&
+      /\b(SAPISID|__Secure-1PSID|__Secure-3PSID|LOGIN_INFO|SID)\b/.test(content)
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+let cachedYtJsRuntime = undefined;
+function detectYtJsRuntime() {
+  if (cachedYtJsRuntime !== undefined) return cachedYtJsRuntime;
+  for (const candidate of ['deno', 'node']) {
+    try {
+      const res = spawnSync(candidate, ['--version'], { windowsHide: true, timeout: 2500 });
+      if (res && res.status === 0) {
+        cachedYtJsRuntime = candidate;
+        return cachedYtJsRuntime;
+      }
+    } catch (e) {}
+  }
+  cachedYtJsRuntime = null;
+  return null;
+}
+
+function buildYtDlpExtraArgs() {
+  const extra = [];
+  const jsRuntime = detectYtJsRuntime();
+  if (jsRuntime) {
+    extra.push('--js-runtimes', jsRuntime);
+  }
+  const ffmpeg = getFfmpegPath();
+  if (ffmpeg && ffmpeg !== 'ffmpeg' && fs.existsSync(ffmpeg)) {
+    extra.push('--ffmpeg-location', path.dirname(ffmpeg));
+  }
+  const cookiesPath = getYouTubeCookiesPath();
+  if (fs.existsSync(cookiesPath)) {
+    try {
+      if (fs.statSync(cookiesPath).size > 64) {
+        extra.push('--cookies', cookiesPath);
+      }
+    } catch (e) {}
+  }
+  return extra;
+}
+
+async function exportYouTubeSessionCookies(ytSession) {
+  const allCookies = await ytSession.cookies.get({});
+  const ytCookies = allCookies.filter((c) => {
+    const d = (c.domain || '').toLowerCase();
+    return (
+      d.endsWith('youtube.com') ||
+      d.endsWith('google.com') ||
+      d.endsWith('youtu.be') ||
+      d.endsWith('googlevideo.com')
+    );
+  });
+  const hasAuth = ytCookies.some((c) =>
+    ['SAPISID', '__Secure-1PSID', '__Secure-3PSID', 'LOGIN_INFO', 'SID'].includes(c.name)
+  );
+  if (!hasAuth) return false;
+
+  const lines = ['# Netscape HTTP Cookie File', '# Generated by Prism Soundboard'];
+  for (const c of ytCookies) {
+    const hostOnly = !!c.hostOnly;
+    let domain = c.domain || '';
+    if (!hostOnly && !domain.startsWith('.')) domain = `.${domain}`;
+    const includeSubdomains = domain.startsWith('.') ? 'TRUE' : 'FALSE';
+    const cookiePath = c.path || '/';
+    const secure = c.secure ? 'TRUE' : 'FALSE';
+    const expiry = c.expirationDate ? Math.floor(c.expirationDate) : 0;
+    lines.push([domain, includeSubdomains, cookiePath, secure, expiry, c.name, c.value].join('\t'));
+  }
+  const cookiesPath = getYouTubeCookiesPath();
+  fs.mkdirSync(path.dirname(cookiesPath), { recursive: true });
+  fs.writeFileSync(cookiesPath, lines.join('\n') + '\n', 'utf8');
+  return true;
+}
+
+function broadcastYouTubeDownloadProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('youtube-download-progress', payload);
+  }
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('youtube-download-progress', payload);
+  }
+}
+
+const previewUrlCache = new Map(); // url -> { streamUrl, ts }
+const PREVIEW_CACHE_TTL_MS = 30 * 60 * 1000;
+
 function performDownloadYouTubeAudio(url, customTitle) {
   return new Promise((resolve, reject) => {
     ensureStorageDirectories();
     const ytDlp = getYtDlpPath();
+    const ffmpeg = getFfmpegPath();
+    const hasFfmpeg = ffmpeg && ffmpeg !== 'ffmpeg' && fs.existsSync(ffmpeg);
     const fileId = `yt_${Date.now()}`;
     const outputTemplate = path.join(AUDIO_DIR, `${fileId}.%(ext)s`);
 
-    const args = [
-      '-f', 'ba/b',
+    broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'starting' });
+
+    const args = [];
+    const jsRuntime = detectYtJsRuntime();
+    if (jsRuntime) args.push('--js-runtimes', jsRuntime);
+    if (hasFfmpeg) args.push('--ffmpeg-location', path.dirname(ffmpeg));
+    args.push(
+      '--no-cookies',
+      '--extractor-args', 'youtube:player_client=web_embedded',
+      '-f', 'bestaudio[ext=m4a]/bestaudio/best',
+      '--progress',
+      '--newline',
+      '--progress-template', 'download:PRISM_DL:%(progress.downloaded_bytes)s/%(progress.total_bytes)s/%(progress.total_bytes_estimate)s/%(progress._percent_str)s'
+    );
+    if (hasFfmpeg) {
+      args.push('-x', '--audio-format', 'm4a');
+    }
+    args.push(
       '--no-playlist',
+      '--no-check-certificates',
       '-o', outputTemplate,
       '--no-simulate',
       '--print-json',
-      url,
-    ];
+      url
+    );
 
-    const child = spawn(ytDlp, args, { windowsHide: true });
+    const child = spawn(ytDlp, args, {
+      windowsHide: true,
+      env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    });
     let jsonOutput = '';
     let stderr = '';
+    let stdoutCarry = '';
+    let stderrCarry = '';
+    let lastPercent = 0;
+
+    const processLine = (line) => {
+      if (!line) return;
+      const tpl = line.match(/PRISM_DL:([^/\r\n]*)\/([^/\r\n]*)\/([^/\r\n]*)\/([^\r\n]*)/i);
+      let pct = NaN;
+      if (tpl) {
+        const downloaded = parseFloat(tpl[1]);
+        const realTotal = parseFloat(tpl[2]);
+        const estTotal = parseFloat(tpl[3]);
+        const total = isFinite(realTotal) && realTotal > 0 ? realTotal : estTotal;
+        if (isFinite(downloaded) && isFinite(total) && total >= 262144) {
+          pct = (downloaded / total) * 100;
+        }
+      } else {
+        const m = line.match(/\[download\]\s+([0-9.]+)\s*%/i);
+        if (m) pct = parseFloat(m[1]);
+      }
+
+      if (isFinite(pct)) {
+        const clamped = Math.max(0, Math.min(99, pct));
+        if (Math.abs(clamped - lastPercent) >= 0.5 && (clamped >= lastPercent || clamped < 95)) {
+          lastPercent = clamped;
+          broadcastYouTubeDownloadProgress({ url, percent: clamped, stage: 'downloading' });
+        }
+      } else if (/\[ExtractAudio\]|Deleting original file|\[Merger\]/i.test(line)) {
+        lastPercent = 99;
+        broadcastYouTubeDownloadProgress({ url, percent: 99, stage: 'processing' });
+      }
+    };
+
+    const handleProgressChunk = (chunk, isStderr) => {
+      const text = (isStderr ? stderrCarry : stdoutCarry) + chunk.toString();
+      const lines = text.split(/\r?\n|\r/);
+      const carry = lines.pop() || '';
+      if (isStderr) stderrCarry = carry;
+      else stdoutCarry = carry;
+      for (const line of lines) {
+        processLine(line);
+      }
+    };
 
     child.stdout.on('data', (d) => {
-      jsonOutput += d.toString();
+      const str = d.toString();
+      jsonOutput += str;
+      handleProgressChunk(str, false);
     });
 
     child.stderr.on('data', (d) => {
-      stderr += d.toString();
+      const str = d.toString();
+      stderr += str;
+      handleProgressChunk(str, true);
     });
 
     child.on('close', async (code) => {
       if (code !== 0) {
         console.error('yt-dlp download failed:', stderr);
-        return reject(new Error('Failed to download audio from YouTube.'));
+        broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
+        const errLine = stderr
+          .split('\n')
+          .map((l) => l.trim())
+          .find((l) => l.startsWith('ERROR:'));
+        return reject(
+          new Error(errLine ? errLine.replace(/^ERROR:\s*/, '') : 'Failed to download audio from YouTube.')
+        );
       }
 
       try {
@@ -1769,20 +2028,27 @@ function performDownloadYouTubeAudio(url, customTitle) {
 
         const files = fs.readdirSync(AUDIO_DIR).filter((f) => f.startsWith(fileId));
         if (files.length === 0) {
+          broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
           return reject(new Error('Audio file not found after download.'));
         }
 
         const audioFilePath = path.join(AUDIO_DIR, files[0]);
         const audioBuffer = fs.readFileSync(audioFilePath);
+        if (!audioBuffer || audioBuffer.length === 0) {
+          broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
+          return reject(new Error('Downloaded audio file was empty.'));
+        }
         const ext = path.extname(audioFilePath).toLowerCase().replace('.', '');
         let mime = ext;
         if (ext === 'm4a') mime = 'mp4';
         else if (ext === 'webm') mime = 'webm';
         else if (ext === 'mp3') mime = 'mpeg';
-        else if (ext === 'ogg') mime = 'ogg';
+        else if (ext === 'ogg' || ext === 'opus') mime = 'ogg';
         const audioData = `data:audio/${mime};base64,${audioBuffer.toString('base64')}`;
 
         let thumbUrl = meta.thumbnail || (meta.thumbnails && meta.thumbnails.length ? meta.thumbnails[meta.thumbnails.length - 1].url : '');
+
+        broadcastYouTubeDownloadProgress({ url, percent: 100, stage: 'done' });
 
         resolve({
           filePath: audioFilePath,
@@ -1794,11 +2060,13 @@ function performDownloadYouTubeAudio(url, customTitle) {
         });
       } catch (err) {
         console.error('Error processing downloaded audio:', err);
+        broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
         reject(err);
       }
     });
 
     child.on('error', (err) => {
+      broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
       reject(err);
     });
   });
@@ -1814,17 +2082,37 @@ ipcMain.handle('get-trending-music', async () => {
   return performTrendingYouTube();
 });
 
-// YouTube Audio Preview (instant stream URL)
+// YouTube Audio Preview (cached instant stream URL via cookie-free web_embedded)
 ipcMain.handle('get-youtube-preview-url', async (_event, url) => {
+  const cached = previewUrlCache.get(url);
+  if (cached && Date.now() - cached.ts < PREVIEW_CACHE_TTL_MS) {
+    return cached.streamUrl;
+  }
+
   return new Promise((resolve) => {
     const ytDlp = getYtDlpPath();
-    const args = ['-g', '-f', 'ba/b', '--no-playlist', url];
+    const args = [];
+    const jsRuntime = detectYtJsRuntime();
+    if (jsRuntime) args.push('--js-runtimes', jsRuntime);
+    args.push(
+      '--no-cookies',
+      '--no-warnings',
+      '--extractor-args', 'youtube:player_client=web_embedded',
+      '-g',
+      '-f', 'bestaudio[ext=m4a]/bestaudio/18/best',
+      '--no-playlist',
+      '--no-check-certificates',
+      url
+    );
 
     execFile(ytDlp, args, { windowsHide: true }, (error, stdout) => {
       if (error || !stdout) {
         return resolve(null);
       }
       const streamUrl = stdout.trim().split('\n')[0];
+      if (streamUrl) {
+        previewUrlCache.set(url, { streamUrl, ts: Date.now() });
+      }
       resolve(streamUrl || null);
     });
   });
@@ -1833,6 +2121,115 @@ ipcMain.handle('get-youtube-preview-url', async (_event, url) => {
 // YouTube Audio Download
 ipcMain.handle('download-youtube-audio', async (_event, { url, title: customTitle }) => {
   return performDownloadYouTubeAudio(url, customTitle);
+});
+
+// YouTube Account Authentication (stores user-signed-in cookies locally for yt-dlp)
+ipcMain.handle('youtube-auth-status', async () => {
+  return { signedIn: hasValidYouTubeCookies() };
+});
+
+ipcMain.handle('youtube-sign-in', async () => {
+  return new Promise((resolve) => {
+    const ytSession = session.fromPartition('persist:youtube_auth');
+    const cleanChromeUA =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    ytSession.setUserAgent(cleanChromeUA);
+
+    const authWin = new BrowserWindow({
+      width: 560,
+      height: 700,
+      title: 'Sign in to YouTube — PRISM',
+      backgroundColor: '#0f0f0f',
+      parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: 'persist:youtube_auth',
+        nodeIntegration: false,
+        contextIsolation: true,
+      },
+    });
+
+    let settled = false;
+    let checkTimer = null;
+
+    const finish = async (shouldCloseWindow) => {
+      if (settled) return;
+      settled = true;
+      if (checkTimer) {
+        clearTimeout(checkTimer);
+        checkTimer = null;
+      }
+      let signedIn = false;
+      try {
+        signedIn = await exportYouTubeSessionCookies(ytSession);
+      } catch (e) {
+        console.error('Failed to export YouTube cookies:', e);
+      }
+      if (shouldCloseWindow && !authWin.isDestroyed()) {
+        authWin.close();
+      }
+      resolve({ signedIn });
+    };
+
+    const checkIfSignedIn = () => {
+      if (settled || authWin.isDestroyed()) return;
+      const currentUrl = authWin.webContents.getURL() || '';
+      if (/^https:\/\/(www\.|m\.)?youtube\.com\/($|\?|feed|watch|shorts)/i.test(currentUrl)) {
+        if (checkTimer) clearTimeout(checkTimer);
+        checkTimer = setTimeout(async () => {
+          if (settled || authWin.isDestroyed()) return;
+          try {
+            const ok = await exportYouTubeSessionCookies(ytSession);
+            if (ok) {
+              finish(true);
+            }
+          } catch (e) {}
+        }, 900);
+      }
+    };
+
+    authWin.webContents.on('did-navigate', checkIfSignedIn);
+    authWin.webContents.on('did-finish-load', checkIfSignedIn);
+    authWin.on('closed', () => {
+      finish(false);
+    });
+
+    const loginUrl =
+      'https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den%26next%3Dhttps%253A%252F%252Fwww.youtube.com%252F';
+    authWin.loadURL(loginUrl, { userAgent: cleanChromeUA }).catch(() => {});
+  });
+});
+
+ipcMain.handle('youtube-sign-out', async () => {
+  try {
+    const p = getYouTubeCookiesPath();
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+  } catch (e) {}
+  try {
+    const ytSession = session.fromPartition('persist:youtube_auth');
+    await ytSession.clearStorageData();
+  } catch (e) {}
+  return { signedIn: false };
+});
+
+ipcMain.handle('youtube-import-cookies', async () => {
+  const result = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: 'Select YouTube cookies.txt file',
+    filters: [{ name: 'Cookies File', extensions: ['txt'] }],
+    properties: ['openFile'],
+  });
+  if (result.canceled || !result.filePaths.length) {
+    return { signedIn: hasValidYouTubeCookies(), canceled: true };
+  }
+  try {
+    const content = fs.readFileSync(result.filePaths[0], 'utf8');
+    const dest = getYouTubeCookiesPath();
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, content, 'utf8');
+    return { signedIn: hasValidYouTubeCookies() };
+  } catch (e) {
+    return { signedIn: hasValidYouTubeCookies(), error: e.message };
+  }
 });
 
 // Process dropped or selected audio file paths into SoundItem imported format
@@ -2062,7 +2459,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.11';
+    let currentVersion = '1.7.13';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -3308,10 +3705,11 @@ async function initRemoteServer() {
       updateSettings: async (patch) => {
         const current = storageManager.loadSettings();
         const next = { ...current };
+        if (typeof patch.masterMicVolume === 'number') {
+          next.masterMicVolume = Math.max(0, Math.min(200, Math.round(patch.masterMicVolume)));
+        }
         if (typeof patch.masterSpeakerVolume === 'number') {
-          const vol = Math.max(0, Math.min(100, Math.round(patch.masterSpeakerVolume)));
-          next.masterSpeakerVolume = vol;
-          next.masterMicVolume = vol;
+          next.masterSpeakerVolume = Math.max(0, Math.min(200, Math.round(patch.masterSpeakerVolume)));
         }
         // Microphone / voice volume controls (micInputVolume, hearMyself, isMicPassThroughEnabled)
         // are intentionally disabled for remote clients to prevent tampering with host voice.

@@ -85,6 +85,9 @@ export function installTauriBridge(): void {
     getTrendingMusic: () => invoke('get_trending_music'),
     downloadYouTubeAudio: (url, title) => invoke('download_youtube_audio', { url, title: title ?? null }),
     getYouTubePreviewUrl: (url) => invoke('get_youtube_preview_url', { url }),
+    getYouTubeAuthStatus: () => invoke('youtube_auth_status'),
+    signOutYouTube: () => invoke('youtube_sign_out'),
+    importYouTubeCookies: () => invoke('youtube_import_cookies'),
 
     // Local File import
     selectAudioFiles: () => invoke('select_audio_files'),

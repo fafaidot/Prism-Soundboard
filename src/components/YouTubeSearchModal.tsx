@@ -1,26 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
   X,
   Play,
   Square,
   Download,
-  Scissors,
   Loader2,
-  TrendingUp,
-  RefreshCw,
   Check,
   Layers,
   Music2,
+  AlertCircle,
 } from 'lucide-react';
-import { YouTubeSearchResult } from '../types';
+import { YouTubeSearchResult, DownloadedYouTubeAudio } from '../types';
 import prismLogo from '../assets/Prism.png';
 
 interface YouTubeSearchModalProps {
   isOpen: boolean;
   onClose: () => void;
   accentColor: string;
-  onDownloadSound: (result: YouTubeSearchResult, openTrimmer?: boolean) => Promise<void>;
+  onDownloadSound: (
+    result: YouTubeSearchResult,
+    openTrimmer?: boolean,
+    prefetched?: DownloadedYouTubeAudio
+  ) => Promise<void>;
   isHUD?: boolean;
 }
 
@@ -36,54 +38,67 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [downloadingIds, setDownloadingIds] = useState<string[]>([]);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [previewDownloadingIds, setPreviewDownloadingIds] = useState<string[]>([]);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
-  const [previewAudio, setPreviewAudio] = useState<HTMLAudioElement | null>(null);
-  const [isTrendingMode, setIsTrendingMode] = useState(true);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloadProgressMap, setDownloadProgressMap] = useState<
+    Record<string, { percent: number; stage: string }>
+  >({});
+  const [prefetchedMap, setPrefetchedMap] = useState<Record<string, DownloadedYouTubeAudio>>({});
+  const [addedIds, setAddedIds] = useState<string[]>([]);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopPreviewAudio = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+    setPreviewingId(null);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
+    setDownloadError(null);
 
-    if (!query.trim()) {
-      loadTrendingMusic();
-    }
+    const cleanupProgress = window.soundboardAPI?.onYouTubeDownloadProgress?.((payload) => {
+      if (!payload?.url) return;
+      setDownloadProgressMap((prev) => {
+        if (payload.stage === 'done' || payload.stage === 'error') {
+          const next = { ...prev };
+          delete next[payload.url];
+          return next;
+        }
+        return {
+          ...prev,
+          [payload.url]: { percent: payload.percent, stage: payload.stage },
+        };
+      });
+    });
 
     return () => {
-      if (previewAudio) {
-        previewAudio.pause();
-      }
+      cleanupProgress?.();
+      stopPreviewAudio();
     };
   }, [isOpen]);
-
-  const loadTrendingMusic = async () => {
-    if (!window.soundboardAPI?.getTrendingMusic) return;
-    setIsSearching(true);
-    setIsTrendingMode(true);
-    try {
-      const trending = await window.soundboardAPI.getTrendingMusic();
-      setResults(trending || []);
-      setSelectedIds([]);
-    } catch (err) {
-      console.error('Failed to load trending music:', err);
-    } finally {
-      setIsSearching(false);
-    }
-  };
 
   if (!isOpen) return null;
 
   const handleSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!query.trim()) {
-      loadTrendingMusic();
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setResults([]);
+      setSelectedIds([]);
       return;
     }
     if (!window.soundboardAPI) return;
 
     setIsSearching(true);
-    setIsTrendingMode(false);
+    setDownloadError(null);
     try {
-      const res = await window.soundboardAPI.searchYouTube(query.trim());
+      const res = await window.soundboardAPI.searchYouTube(trimmed);
       setResults(res || []);
       setSelectedIds([]);
     } catch (err) {
@@ -93,54 +108,84 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
     }
   };
 
+  const playDownloadedPreview = (itemId: string, downloaded: DownloadedYouTubeAudio) => {
+    stopPreviewAudio();
+    if (!downloaded.audioData) return;
+    const audio = new Audio(downloaded.audioData);
+    audio.onended = () => {
+      if (previewAudioRef.current === audio) {
+        previewAudioRef.current = null;
+        setPreviewingId(null);
+      }
+    };
+    audio.onerror = () => {
+      if (previewAudioRef.current === audio) {
+        previewAudioRef.current = null;
+        setPreviewingId(null);
+      }
+    };
+    previewAudioRef.current = audio;
+    setPreviewingId(itemId);
+    audio.play().catch(() => {
+      if (previewAudioRef.current === audio) {
+        previewAudioRef.current = null;
+        setPreviewingId(null);
+      }
+    });
+  };
+
   const handleTogglePreview = async (item: YouTubeSearchResult) => {
     if (previewingId === item.id) {
-      if (previewAudio) {
-        previewAudio.pause();
-        setPreviewAudio(null);
-      }
-      setPreviewingId(null);
+      stopPreviewAudio();
       return;
     }
 
-    if (previewAudio) {
-      previewAudio.pause();
+    const cached = prefetchedMap[item.url];
+    if (cached) {
+      playDownloadedPreview(item.id, cached);
+      return;
     }
 
-    setPreviewingId(item.id);
+    if (previewDownloadingIds.includes(item.id) || downloadingIds.includes(item.id)) {
+      return;
+    }
+    if (!window.soundboardAPI) return;
+
+    stopPreviewAudio();
+    setDownloadError(null);
+    setPreviewDownloadingIds((prev) => [...prev, item.id]);
     try {
-      const streamUrl = await window.soundboardAPI?.getYouTubePreviewUrl(item.url);
-      if (streamUrl) {
-        const audio = new Audio(streamUrl);
-        audio.onended = () => {
-          setPreviewingId(null);
-          setPreviewAudio(null);
-        };
-        audio.play().catch(console.warn);
-        setPreviewAudio(audio);
-      } else {
-        setPreviewingId(null);
-      }
-    } catch (err) {
-      console.warn('Preview error:', err);
-      setPreviewingId(null);
+      const downloaded = await window.soundboardAPI.downloadYouTubeAudio(item.url, item.title);
+      setPrefetchedMap((prev) => ({ ...prev, [item.url]: downloaded }));
+      playDownloadedPreview(item.id, downloaded);
+    } catch (err: any) {
+      const raw = String(err?.message || err || 'Failed to load preview from YouTube.');
+      const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim();
+      setDownloadError(cleaned || 'Failed to load preview from YouTube.');
+    } finally {
+      setPreviewDownloadingIds((prev) => prev.filter((id) => id !== item.id));
     }
   };
 
   const handleClose = () => {
-    if (previewAudio) previewAudio.pause();
+    stopPreviewAudio();
     onClose();
   };
 
   const handleDownload = async (item: YouTubeSearchResult, openTrimmer = false) => {
-    if (previewAudio) {
-      previewAudio.pause();
-      setPreviewingId(null);
+    const cached = prefetchedMap[item.url];
+    setDownloadError(null);
+    if (!cached) {
+      stopPreviewAudio();
     }
-
     setDownloadingIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
     try {
-      await onDownloadSound(item, openTrimmer);
+      await onDownloadSound(item, openTrimmer, cached);
+      setAddedIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    } catch (err: any) {
+      const raw = String(err?.message || err || 'Failed to download audio from YouTube.');
+      const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim();
+      setDownloadError(cleaned || 'Failed to download audio from YouTube.');
     } finally {
       setDownloadingIds((prev) => prev.filter((id) => id !== item.id));
       setSelectedIds((prev) => prev.filter((id) => id !== item.id));
@@ -177,50 +222,51 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
         className="w-full max-w-3xl frosted-modal bg-[#0e1219]/42 backdrop-blur-2xl border border-white/[0.14] rounded-3xl shadow-[0_25px_80px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.12)] flex flex-col overflow-hidden h-[640px] max-h-[90vh]"
       >
         {/* Header */}
-        <header className="h-16 px-6 border-b border-white/[0.08] flex items-center justify-between frosted-modal-chrome shrink-0">
-          <div>
+        <header className="h-16 px-6 border-b border-white/[0.08] flex items-center justify-between frosted-modal-chrome shrink-0 gap-3">
+          <div className="min-w-0">
             <h3 className="text-[15px] font-bold text-white tracking-tight">
               YouTube audio search
             </h3>
             <p className="text-[11px] text-slate-400">
-              Search songs, browse trending music, or paste a video link
+              Search songs or paste a YouTube link
             </p>
           </div>
 
           <button
             type="button"
             onClick={handleClose}
-            className="w-8 h-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             title="Close (Esc)"
           >
             <X size={15} />
           </button>
         </header>
 
-        {/* Search Bar & Sub-toolbar */}
-        <form onSubmit={handleSearch} className="px-6 py-3 bg-white/[0.015] border-b border-white/[0.08] shrink-0 space-y-2.5">
+        {/* Search Bar */}
+        <form onSubmit={handleSearch} className="px-5 py-3 bg-white/[0.015] border-b border-white/[0.08] shrink-0 space-y-2.5">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search
                 size={13}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
               />
               <input
                 type="text"
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search song, artist, or paste YouTube link..."
-                className="w-full pl-8 pr-7 py-1.5 bg-white/[0.04] border border-white/[0.08] focus:border-accent rounded-lg text-[12px] text-white placeholder-slate-500 focus:outline-none transition-colors"
+                placeholder="Search YouTube or paste a link..."
+                className="w-full h-9 pl-9 pr-8 bg-white/[0.04] border border-white/[0.08] focus:border-accent/70 rounded-full text-[12px] text-white placeholder-slate-500 focus:outline-none transition-colors"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => {
                     setQuery('');
-                    loadTrendingMusic();
+                    setResults([]);
+                    setSelectedIds([]);
                   }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
                 >
                   <X size={12} />
                 </button>
@@ -230,7 +276,7 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
             <button
               type="submit"
               disabled={isSearching}
-              className="px-3.5 py-1.5 rounded-lg text-[11.5px] font-medium text-slate-950 bg-accent hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-all cursor-pointer shadow-xs disabled:opacity-40"
+              className="h-9 px-4 rounded-full text-[12px] font-semibold text-slate-950 bg-accent hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-all cursor-pointer shadow-xs disabled:opacity-40"
             >
               {isSearching ? (
                 <Loader2 size={13} className="animate-spin" />
@@ -239,124 +285,131 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
               ) : (
                 <Search size={13} />
               )}
-              <span>{isDirectUrl ? 'Download link' : 'Search'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                loadTrendingMusic();
-              }}
-              title="Refresh trending songs"
-              className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              <RefreshCw size={13} className={isSearching && isTrendingMode ? 'animate-spin' : ''} />
+              <span>{isDirectUrl ? 'Download' : 'Search'}</span>
             </button>
           </div>
 
-          {/* Sub-toolbar */}
-          <div className="flex items-center justify-between text-[11px]">
-            <div className="flex items-center gap-3">
+          {selectedIds.length > 0 && (
+            <div className="flex items-center justify-end gap-2 text-[11px] px-1">
+              <span className="text-accent font-medium flex items-center gap-1 tabular-nums">
+                <Layers size={11} />
+                <span>{selectedIds.length} selected</span>
+              </span>
               <button
                 type="button"
-                onClick={() => {
-                  setQuery('');
-                  loadTrendingMusic();
-                }}
-                className={`py-0.5 font-medium flex items-center gap-1.5 border-b transition-colors cursor-pointer ${
-                  isTrendingMode && !query
-                    ? 'border-accent text-accent'
-                    : 'border-transparent text-slate-400 hover:text-white'
-                }`}
+                onClick={() => setSelectedIds([])}
+                className="text-slate-400 hover:text-white cursor-pointer underline text-[10.5px]"
               >
-                <TrendingUp size={11} />
-                <span>Trending hits</span>
+                Deselect
               </button>
-
-              {!isTrendingMode && query && (
-                <span className="text-slate-400">
-                  Results for <strong className="text-white font-medium">"{query}"</strong>
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={handleDownloadSelected}
+                className="px-3 py-0.5 rounded-full font-semibold hover:brightness-110 active:scale-95 transition-all cursor-pointer shadow-xs flex items-center gap-1 text-slate-950 bg-accent text-[11px]"
+              >
+                <Download size={11} />
+                <span>Download ({selectedIds.length})</span>
+              </button>
             </div>
-
-            {selectedIds.length > 0 && (
-              <div className="flex items-center gap-2">
-                <span className="text-accent font-medium flex items-center gap-1 tabular-nums">
-                  <Layers size={11} />
-                  <span>{selectedIds.length} selected</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedIds([])}
-                  className="text-slate-400 hover:text-white cursor-pointer underline text-[10.5px]"
-                >
-                  Deselect
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadSelected}
-                  className="px-2.5 py-0.5 rounded-md font-medium hover:brightness-110 active:scale-95 transition-all cursor-pointer shadow-xs flex items-center gap-1 text-slate-950 bg-accent text-[11px]"
-                >
-                  <Download size={11} />
-                  <span>Download ({selectedIds.length})</span>
-                </button>
-              </div>
-            )}
-          </div>
+          )}
         </form>
 
+        {/* Download Error Banner */}
+        {downloadError && (
+          <div className="mx-5 mt-3 px-3.5 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertCircle size={15} className="text-rose-400 shrink-0 mt-0.5" />
+              <p className="text-[11.5px] font-medium text-rose-100 leading-snug">
+                {downloadError}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDownloadError(null)}
+              className="p-1 rounded-full text-rose-300/80 hover:text-white hover:bg-white/[0.08] cursor-pointer shrink-0"
+              title="Dismiss"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         {/* Scrollable Tracks List */}
-        <div className="flex-1 overflow-y-auto px-3 py-2 divide-y divide-white/[0.06] bg-transparent">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2 bg-transparent">
           {isSearching ? (
             <div className="py-20 flex flex-col items-center justify-center text-center space-y-2.5">
               <Loader2 size={24} className="animate-spin text-accent" />
-              <p className="text-[12px] text-slate-400">
-                {isTrendingMode ? 'Loading trending music...' : 'Searching YouTube...'}
-              </p>
+              <p className="text-[12px] text-slate-400">Searching YouTube...</p>
             </div>
           ) : results.length === 0 ? (
-            <div className="py-20 flex flex-col items-center justify-center text-center space-y-2">
-              <Music2 size={24} className="text-slate-500" />
-              <p className="text-[12px] text-slate-400">
-                No songs found. Try a song name or paste a YouTube URL.
+            <div className="py-20 flex flex-col items-center justify-center text-center space-y-2.5">
+              <div className="w-11 h-11 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-slate-400">
+                <Music2 size={20} />
+              </div>
+              <p className="text-[12.5px] font-medium text-slate-200">
+                {query.trim() ? 'No songs found' : 'Search YouTube'}
+              </p>
+              <p className="text-[11px] text-slate-400 max-w-xs">
+                Type a song name, artist, or paste a YouTube link above.
               </p>
             </div>
           ) : (
             results.map((item) => {
               const isDownloading = downloadingIds.includes(item.id);
-              const isSelected = selectedIds.includes(item.id);
+              const isPreviewDownloading = previewDownloadingIds.includes(item.id);
+              const isBusyDownloading = isDownloading || isPreviewDownloading;
               const isPreviewing = previewingId === item.id;
+              const isCached = !!prefetchedMap[item.url];
+              const isAdded = addedIds.includes(item.id);
+              const isSelected = selectedIds.includes(item.id);
+              const dlProg = downloadProgressMap[item.url];
+              const pct = isBusyDownloading ? Math.round(dlProg?.percent ?? 0) : 0;
+              const isProcessing = isBusyDownloading && dlProg?.stage === 'processing';
 
               return (
                 <div
                   key={item.id}
                   onClick={() => handleToggleSelect(item)}
-                  className={`px-2.5 py-2.5 rounded-lg transition-colors flex items-center justify-between gap-3 cursor-pointer group ${
+                  className={`relative overflow-hidden px-3.5 py-3 rounded-2xl border transition-all flex items-center justify-between gap-4 cursor-pointer group ${
                     isSelected
-                      ? 'bg-accent/10'
-                      : 'hover:bg-white/[0.05]'
+                      ? 'bg-accent/10 border-accent/35'
+                      : 'bg-white/[0.025] border-white/[0.06] hover:bg-white/[0.055] hover:border-white/[0.11]'
                   }`}
                 >
-                  {/* Left: Checkbox + Thumbnail & Title */}
-                  <div className="flex items-center gap-3 min-w-0">
+                  {/* Download progress background & bottom bar */}
+                  {isBusyDownloading && (
+                    <>
+                      <div
+                        className="absolute inset-y-0 left-0 bg-accent/[0.08] transition-all duration-200 pointer-events-none"
+                        style={{ width: `${Math.max(2, pct)}%` }}
+                      />
+                      <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/[0.06] pointer-events-none">
+                        <div
+                          className="h-full bg-accent transition-all duration-200"
+                          style={{ width: `${Math.max(2, pct)}%` }}
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {/* Left: Checkbox + Larger Thumbnail & Title */}
+                  <div className="relative z-10 flex items-center gap-3.5 min-w-0">
                     <div
                       onClick={(e) => {
                         e.stopPropagation();
                         handleToggleSelect(item);
                       }}
-                      className={`w-4 h-4 rounded flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                      className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                         isSelected
                           ? 'bg-accent text-slate-950 font-bold'
                           : 'border border-white/20 bg-white/[0.03]'
                       }`}
                     >
-                      {isSelected && <Check size={10} strokeWidth={3} />}
+                      {isSelected && <Check size={11} strokeWidth={3} />}
                     </div>
 
                     <div
-                      className="relative w-12 h-9 rounded-md overflow-hidden bg-[#0e1219] border border-white/[0.08] shrink-0 cursor-pointer"
+                      className="relative w-24 h-14 rounded-xl overflow-hidden bg-[#0e1219] border border-white/[0.08] shrink-0 cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleTogglePreview(item);
@@ -369,74 +422,103 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
                       />
                       <div
                         className={`absolute inset-0 flex items-center justify-center transition-opacity ${
-                          isPreviewing
+                          isPreviewing || isPreviewDownloading
                             ? 'bg-black/60 text-accent opacity-100'
                             : 'bg-black/40 text-white opacity-0 group-hover:opacity-100'
                         }`}
                       >
-                        {isPreviewing ? (
-                          <Square size={12} className="fill-current" />
+                        {isPreviewDownloading ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : isPreviewing ? (
+                          <Square size={15} className="fill-current" />
                         ) : (
-                          <Play size={12} className="fill-current ml-0.5" />
+                          <Play size={16} className="fill-current ml-0.5" />
                         )}
                       </div>
                     </div>
 
                     <div className="min-w-0">
                       <h4
-                        className="text-[12px] font-medium text-white truncate"
+                        className="text-[13.5px] font-semibold text-white truncate leading-snug"
                         title={item.title}
                       >
                         {item.title}
                       </h4>
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5 tabular-nums">
-                        {item.channel || 'YouTube'} {item.duration ? `· ${item.duration}` : ''}
+                      <p className="text-[12px] text-slate-400 truncate mt-1 tabular-nums">
+                        {isBusyDownloading ? (
+                          <span className="text-accent font-medium">
+                            {isProcessing
+                              ? 'Extracting audio...'
+                              : `${isPreviewDownloading ? 'Loading preview' : 'Downloading'} ${pct}%`}
+                          </span>
+                        ) : (
+                          <>
+                            {item.channel || 'YouTube'} {item.duration ? `· ${item.duration}` : ''}
+                            {isCached && !isAdded && (
+                              <span className="text-accent/80 ml-1.5">· Ready</span>
+                            )}
+                          </>
+                        )}
                       </p>
                     </div>
                   </div>
 
                   {/* Right Actions */}
                   <div
-                    className="flex items-center gap-1.5 shrink-0"
+                    className="relative z-10 flex items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
                       type="button"
+                      disabled={isBusyDownloading}
                       onClick={() => handleTogglePreview(item)}
-                      title={isPreviewing ? 'Stop preview' : 'Listen preview'}
-                      className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
-                        isPreviewing
+                      title={
+                        isPreviewDownloading
+                          ? `Loading preview ${pct}%`
+                          : isPreviewing
+                          ? 'Stop preview'
+                          : isCached
+                          ? 'Play preview (instant)'
+                          : 'Download & preview'
+                      }
+                      className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-70 ${
+                        isPreviewing || isPreviewDownloading
                           ? 'bg-accent/20 border-accent/60 text-accent'
-                          : 'bg-white/[0.04] border-white/[0.08] text-slate-300 hover:text-white'
+                          : 'bg-white/[0.04] border-white/[0.08] text-slate-200 hover:text-white hover:bg-white/[0.08]'
                       }`}
                     >
-                      {isPreviewing ? <Square size={11} className="fill-current" /> : <Play size={11} className="fill-current ml-0.5" />}
+                      {isPreviewDownloading ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : isPreviewing ? (
+                        <Square size={12} className="fill-current" />
+                      ) : (
+                        <Play size={13} className="fill-current ml-0.5" />
+                      )}
                     </button>
 
                     <button
                       type="button"
-                      disabled={isDownloading}
-                      onClick={() => handleDownload(item, true)}
-                      className="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] font-medium text-slate-200 hover:text-white flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      <Scissors size={11} className="text-accent" />
-                      <span>Trim</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isDownloading}
+                      disabled={isBusyDownloading && !isCached}
                       onClick={() => handleDownload(item, false)}
-                      className="px-3 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer hover:brightness-110 active:scale-95 shadow-xs disabled:opacity-50 text-slate-950 bg-accent"
+                      className={`h-9 px-4 rounded-full text-[12px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs tabular-nums ${
+                        isAdded
+                          ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/30'
+                          : 'bg-accent text-slate-950 hover:brightness-110 disabled:opacity-80'
+                      }`}
                     >
                       {isDownloading ? (
                         <>
-                          <Loader2 size={11} className="animate-spin" />
-                          <span>Adding...</span>
+                          <Loader2 size={12} className="animate-spin" />
+                          <span>{isProcessing ? 'Saving...' : `${pct}%`}</span>
+                        </>
+                      ) : isAdded ? (
+                        <>
+                          <Check size={13} />
+                          <span>Added</span>
                         </>
                       ) : (
                         <>
-                          <Download size={11} />
+                          <Download size={12} />
                           <span>Add</span>
                         </>
                       )}
