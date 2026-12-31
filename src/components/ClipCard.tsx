@@ -36,7 +36,10 @@ interface ClipCardProps {
   onDelete: () => void;
 }
 
-export const ClipCard: React.FC<ClipCardProps> = ({
+// Module-level memory cache so switching back to the Video tab renders cached thumbnails on frame 1
+const clipThumbCache = new Map<string, string>();
+
+const ClipCardComponent: React.FC<ClipCardProps> = ({
   clip,
   onClick,
   onToggleFavorite,
@@ -50,6 +53,14 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   onDelete,
 }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const [shouldPlayPreview, setShouldPlayPreview] = useState(false);
+  const [thumbPath, setThumbPath] = useState<string>(() => {
+    if (clip.thumbnailPath) return clip.thumbnailPath;
+    if (clip.filePath && clipThumbCache.has(clip.filePath)) {
+      return clipThumbCache.get(clip.filePath) || '';
+    }
+    return '';
+  });
   const [playbackPct, setPlaybackPct] = useState(0);
   const [liveTime, setLiveTime] = useState<number | null>(null);
   const [showMenu, setShowMenu] = useState(false);
@@ -60,6 +71,59 @@ export const ClipCard: React.FC<ClipCardProps> = ({
   const [justCopied, setJustCopied] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
+
+  // Lazy-fetch lightweight 480p JPEG thumbnail only when the card is near the viewport
+  useEffect(() => {
+    if (thumbPath || !clip.filePath) return;
+    const cached = clipThumbCache.get(clip.filePath);
+    if (cached) {
+      setThumbPath(cached);
+      return;
+    }
+    let cancelled = false;
+    const fetchThumb = () => {
+      window.soundboardAPI?.getVideoThumbnail?.(clip.filePath).then((res) => {
+        if (cancelled || !res) return;
+        clipThumbCache.set(clip.filePath, res);
+        setThumbPath(res);
+      }).catch(() => {});
+    };
+
+    const el = cardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      fetchThumb();
+      return () => { cancelled = true; };
+    }
+
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          obs.disconnect();
+          fetchThumb();
+        }
+      },
+      { rootMargin: '250px' }
+    );
+    obs.observe(el);
+    return () => {
+      cancelled = true;
+      obs.disconnect();
+    };
+  }, [clip.filePath, thumbPath]);
+
+  // Mount <video> preview only after hovering briefly (prevents spinning up decoders on mouse sweeps)
+  useEffect(() => {
+    if (!isHovered) {
+      setShouldPlayPreview(false);
+      setPlaybackPct(0);
+      setLiveTime(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setShouldPlayPreview(true);
+    }, 140);
+    return () => clearTimeout(timer);
+  }, [isHovered]);
 
   useEffect(() => {
     if (!showMenu && !isEditingGame) return;
@@ -118,20 +182,14 @@ export const ClipCard: React.FC<ClipCardProps> = ({
     ? `${clip.height >= 2160 ? '4K' : clip.height >= 1440 ? '1440p' : clip.height >= 1080 ? '1080p' : `${clip.height}p`}${clip.fps ? ` ${clip.fps}` : ''}`
     : null;
 
-  // Smooth auto-play on hover; pause & reset cleanly on leave (never scrubs with cursor)
+  // Auto-play the hover preview video once mounted
   useEffect(() => {
+    if (!shouldPlayPreview) return;
     const vid = videoRef.current;
     if (!vid) return;
-    if (isHovered) {
-      vid.currentTime = 0;
-      vid.play().catch(() => {});
-    } else {
-      vid.pause();
-      vid.currentTime = 0;
-      setPlaybackPct(0);
-      setLiveTime(null);
-    }
-  }, [isHovered]);
+    vid.currentTime = 0;
+    vid.play().catch(() => {});
+  }, [shouldPlayPreview]);
 
   const handleTimeUpdate = () => {
     const vid = videoRef.current;
@@ -195,21 +253,35 @@ export const ClipCard: React.FC<ClipCardProps> = ({
       }}
       className="frosted-card group relative bg-white/[0.025] hover:bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.15] rounded-2xl overflow-visible flex flex-col transition-all duration-200 select-none"
     >
-      {/* 16:9 Clean Video Preview Frame */}
+      {/* 16:9 Clean Video Preview Frame (lightweight cached JPEG by default; <video> only mounts on hover) */}
       <div
         onClick={() => onClick(getCardOriginRect())}
-        className="relative w-full aspect-video bg-black rounded-t-2xl cursor-pointer overflow-hidden"
+        className="relative w-full aspect-video bg-[#0b0d12] rounded-t-2xl cursor-pointer overflow-hidden"
       >
-        <video
-          ref={videoRef}
-          src={clip.filePath ? toMediaUrl(clip.filePath) : undefined}
-          muted
-          loop
-          playsInline
-          preload="metadata"
-          onTimeUpdate={handleTimeUpdate}
-          className="w-full h-full object-cover"
-        />
+        {thumbPath ? (
+          <img
+            src={toMediaUrl(thumbPath)}
+            alt={clip.title}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover pointer-events-none"
+          />
+        ) : (
+          <div className="w-full h-full bg-white/[0.03]" />
+        )}
+        {shouldPlayPreview && clip.filePath && (
+          <video
+            ref={videoRef}
+            src={toMediaUrl(clip.filePath)}
+            muted
+            loop
+            playsInline
+            autoPlay
+            preload="auto"
+            onTimeUpdate={handleTimeUpdate}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        )}
 
         {/* Subtle bottom scrim so overlays sit naturally without clunky black boxes */}
         <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/25 to-transparent pointer-events-none" />
@@ -487,3 +559,5 @@ export const ClipCard: React.FC<ClipCardProps> = ({
     </article>
   );
 };
+
+export const ClipCard = React.memo(ClipCardComponent);

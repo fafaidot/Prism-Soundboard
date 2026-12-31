@@ -82,6 +82,8 @@ class RemoteServer {
     this.state = {
       sounds: [],
       videoClips: [],
+      playlists: [],
+      activeQueue: null,
       activeSoundIds: [],
       pausedSoundIds: [],
       progressMap: {},
@@ -342,6 +344,8 @@ class RemoteServer {
     return {
       sounds: this.sanitizeSounds(this.state.sounds),
       videoClips: (this.state.videoClips || []).map((c) => this.sanitizeClip(c)),
+      playlists: Array.isArray(this.state.playlists) ? this.state.playlists : [],
+      activeQueue: this.state.activeQueue || null,
       activeSoundIds: this.state.activeSoundIds || [],
       pausedSoundIds: this.state.pausedSoundIds || [],
       progressMap: this.state.progressMap || {},
@@ -542,6 +546,17 @@ class RemoteServer {
     if (!Array.isArray(clips)) return;
     this.state.videoClips = clips;
     this.broadcastSse('clips', clips.map((c) => this.sanitizeClip(c)));
+  }
+
+  updatePlaylists(playlists) {
+    if (!Array.isArray(playlists)) return;
+    this.state.playlists = playlists;
+    this.broadcastSse('playlists', playlists);
+  }
+
+  updateActiveQueue(queueState) {
+    this.state.activeQueue = queueState || null;
+    this.broadcastSse('queue', this.state.activeQueue);
   }
 
   updateActiveSounds(activeIds) {
@@ -1591,6 +1606,99 @@ class RemoteServer {
       }
       const updated = await this.handlers.updateSettings?.(safePatch);
       return this.sendJson(res, 200, { settings: this.sanitizeSettings(updated) });
+    }
+
+    // Playlists API
+    if (method === 'GET' && pathname === '/api/playlists') {
+      return this.sendJson(res, 200, { playlists: Array.isArray(this.state.playlists) ? this.state.playlists : [] });
+    }
+
+    if (method === 'POST' && pathname === '/api/playlists/queue/action') {
+      const body = await this.readJsonBody(req).catch(() => ({}));
+      await this.handlers.queueAction?.(body || {});
+      return this.sendJson(res, 200, { ok: true });
+    }
+
+    const playlistPlayMatch = pathname.match(/^\/api\/playlists\/([^/]+)\/play$/);
+    if (method === 'POST' && playlistPlayMatch) {
+      const playlistId = decodeURIComponent(playlistPlayMatch[1]);
+      const body = await this.readJsonBody(req).catch(() => ({}));
+      const ok = await this.handlers.playPlaylist?.(playlistId, body || {});
+      if (!ok) return this.sendJson(res, 404, { error: 'Playlist not found' });
+      return this.sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'POST' && pathname === '/api/playlists') {
+      if (!this.requirePermission(res, auth, 'canEditSounds')) return;
+      const body = await this.readJsonBody(req);
+      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 64) : 'New Playlist';
+      const now = Date.now();
+      const created = {
+        id: `pl_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        name,
+        tracks: Array.isArray(body.tracks) ? body.tracks : [],
+        volume: 100,
+        crossfadeSeconds: 1.5,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next = [created, ...(Array.isArray(this.state.playlists) ? this.state.playlists : [])];
+      await this.handlers.savePlaylistsFromRemote?.(next);
+      return this.sendJson(res, 201, { playlist: created });
+    }
+
+    const playlistYoutubeMatch = pathname.match(/^\/api\/playlists\/([^/]+)\/youtube$/);
+    if (method === 'POST' && playlistYoutubeMatch) {
+      if (!this.requirePermission(res, auth, 'canAddSounds')) return;
+      const playlistId = decodeURIComponent(playlistYoutubeMatch[1]);
+      const body = await this.readJsonBody(req);
+      if (!body || !body.url) {
+        return this.sendJson(res, 400, { error: 'Missing YouTube url' });
+      }
+      const updated = await this.handlers.downloadYouTubeToPlaylist?.(playlistId, body);
+      if (!updated) return this.sendJson(res, 404, { error: 'Playlist not found' });
+      return this.sendJson(res, 200, { playlist: updated });
+    }
+
+    const playlistMatch = pathname.match(/^\/api\/playlists\/([^/]+)$/);
+    if (playlistMatch) {
+      const playlistId = decodeURIComponent(playlistMatch[1]);
+      const lists = Array.isArray(this.state.playlists) ? this.state.playlists : [];
+      const idx = lists.findIndex((p) => p.id === playlistId);
+      if (method === 'PATCH') {
+        if (!this.requirePermission(res, auth, 'canEditSounds')) return;
+        if (idx === -1) return this.sendJson(res, 404, { error: 'Playlist not found' });
+        const patch = await this.readJsonBody(req);
+        const cur = lists[idx];
+        const cleanTracks = Array.isArray(patch.tracks)
+          ? patch.tracks.map((t) => {
+              const copy = { ...t };
+              if (copy.audioPath && copy.audioData) delete copy.audioData;
+              return copy;
+            })
+          : undefined;
+        const updated = {
+          ...cur,
+          ...(typeof patch.name === 'string' && patch.name.trim() ? { name: patch.name.trim().slice(0, 64) } : {}),
+          ...(cleanTracks !== undefined ? { tracks: cleanTracks } : {}),
+          ...(typeof patch.volume === 'number' ? { volume: Math.max(0, Math.min(200, Math.round(patch.volume))) } : {}),
+          ...(typeof patch.crossfadeSeconds === 'number'
+            ? { crossfadeSeconds: Math.max(0, Math.min(4, patch.crossfadeSeconds)) }
+            : {}),
+          ...(Array.isArray(patch.soundIds) ? { soundIds: patch.soundIds.filter((x) => typeof x === 'string') } : {}),
+          updatedAt: Date.now(),
+        };
+        const next = lists.map((p) => (p.id === playlistId ? updated : p));
+        await this.handlers.savePlaylistsFromRemote?.(next);
+        return this.sendJson(res, 200, { playlist: updated });
+      }
+      if (method === 'DELETE') {
+        if (!this.requirePermission(res, auth, 'canDeleteSounds')) return;
+        if (idx === -1) return this.sendJson(res, 404, { error: 'Playlist not found' });
+        const next = lists.filter((p) => p.id !== playlistId);
+        await this.handlers.savePlaylistsFromRemote?.(next);
+        return this.sendJson(res, 200, { ok: true });
+      }
     }
 
     // Video clips management + streaming

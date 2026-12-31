@@ -77,6 +77,22 @@ export function installTauriBridge(): void {
     // Persistence
     loadSounds: () => invoke('load_sounds'),
     saveSounds: (sounds) => invoke('save_sounds', { sounds }),
+    loadPlaylists: async () => {
+      try {
+        const raw = localStorage.getItem('prism_playlists');
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    },
+    savePlaylists: async (playlists) => {
+      try {
+        localStorage.setItem('prism_playlists', JSON.stringify(playlists));
+        return true;
+      } catch {
+        return false;
+      }
+    },
     loadSettings: () => invoke('load_settings'),
     saveSettings: (settings) => invoke('save_settings', { settings }),
 

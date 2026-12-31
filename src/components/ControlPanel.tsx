@@ -544,6 +544,9 @@ export const ControlPanel = React.memo(ControlPanelComponent, (prev, next) => {
     prev.sound?.hotkey === next.sound?.hotkey &&
     prev.isPlaying === next.isPlaying &&
     prev.isListeningHotkey === next.isListeningHotkey &&
-    prev.accentColor === next.accentColor
+    prev.accentColor === next.accentColor &&
+    prev.youtubeVolume === next.youtubeVolume &&
+    prev.voiceClipVolume === next.voiceClipVolume &&
+    prev.localSoundVolume === next.localSoundVolume
   );
 });

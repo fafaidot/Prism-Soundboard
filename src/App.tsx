@@ -16,14 +16,15 @@ import { VBCableSetupModal } from './components/VBCableSetupModal';
 import { PhoneRemoteModal } from './components/PhoneRemoteModal';
 import { audioEngine } from './services/audioEngine';
 import { videoClipper } from './services/videoClipper';
-import { SoundItem, AudioSettings, YouTubeSearchResult, DownloadedYouTubeAudio, VideoClipItem, RemoteServerStatus, PlaybackActor, ActivePlaybackEntry } from './types';
+import { SoundItem, AudioSettings, YouTubeSearchResult, DownloadedYouTubeAudio, VideoClipItem, RemoteServerStatus, PlaybackActor, ActivePlaybackEntry, PlaylistItem, PlaylistTrack, PlaylistQueueState } from './types';
+import { PlaylistsView, PlaylistCover } from './components/PlaylistsView';
 import { ClipCard, ClipOriginRect } from './components/ClipCard';
 import { ReplayDeckBar } from './components/ReplayDeckBar';
 import { AnimatedFilterTabs } from './components/AnimatedFilterTabs';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { SortOption } from './components/CommandBar';
 import { getTheme, applyThemeToDom } from './themes';
-import { Plus, Sparkles, Download, X, ExternalLink, RefreshCw, Music, Video, Settings, ChevronDown, Check, Trash2, Smartphone, PanelRightClose, PanelRightOpen, LayoutGrid, Grid3x3, Layers } from 'lucide-react';
+import { Plus, Sparkles, Download, X, ExternalLink, RefreshCw, Music, Video, Settings, ChevronDown, Check, Trash2, Smartphone, PanelRightClose, PanelRightOpen, LayoutGrid, Grid3x3, Layers, ListMusic, Square } from 'lucide-react';
 import prismLogo from './assets/Prism.png';
 
 const DEFAULT_SETTINGS: AudioSettings = {
@@ -144,9 +145,29 @@ export const App: React.FC = () => {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false);
   const [isVBCableModalOpen, setIsVBCableModalOpen] = useState(false);
 
-  // Video Clips State & Viewer
-  const [activeView, setActiveView] = useState<'sounds' | 'clips'>('sounds');
+  // Video Clips & Playlists State & Viewer
+  const [activeView, setActiveView] = useState<'sounds' | 'clips' | 'playlists'>('sounds');
   const [videoClips, setVideoClips] = useState<VideoClipItem[]>([]);
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
+  const [activeQueue, setActiveQueue] = useState<PlaylistQueueState | null>(null);
+  const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
+  const [bgDownloads, setBgDownloads] = useState<
+    Record<string, { url: string; title: string; percent: number; stage: string }>
+  >({});
+  const [queuedImportCount, setQueuedImportCount] = useState(0);
+  const [importSummary, setImportSummary] = useState<{
+    playlistId: string;
+    playlistName: string;
+    total: number;
+    downloaded: number;
+    failed: Array<{ title: string; reason: string }>;
+    cancelled: number;
+  } | null>(null);
+  const cancelledDownloadUrlsRef = useRef<Set<string>>(new Set());
+  const bulkImportCancelGenRef = useRef<number>(0);
+  const playlistsRef = useRef<PlaylistItem[]>([]);
+  const activeQueueRef = useRef<PlaylistQueueState | null>(null);
+  activeQueueRef.current = activeQueue;
   const [activePlayingVideo, setActivePlayingVideo] = useState<VideoClipItem | null>(null);
   const [videoOriginRect, setVideoOriginRect] = useState<ClipOriginRect | null>(null);
   const [openVideoInTrimMode, setOpenVideoInTrimMode] = useState(false);
@@ -292,10 +313,11 @@ export const App: React.FC = () => {
         // In standalone overlay, only load settings and sounds for UI display; audio runs in main window
         if (isStandaloneOverlay) {
           try {
-            const [savedSettings, savedSounds, savedClips] = await Promise.all([
+            const [savedSettings, savedSounds, savedClips, savedPlaylists] = await Promise.all([
               window.soundboardAPI.loadSettings(),
               window.soundboardAPI.loadSounds(),
               window.soundboardAPI.loadVideoClips ? window.soundboardAPI.loadVideoClips() : Promise.resolve([]),
+              window.soundboardAPI.loadPlaylists ? window.soundboardAPI.loadPlaylists() : Promise.resolve([]),
             ]);
             if (savedSettings) {
               const themeDef = getTheme(savedSettings.theme, savedSettings.accentColor);
@@ -315,6 +337,10 @@ export const App: React.FC = () => {
             if (Array.isArray(savedClips)) {
               setVideoClips(savedClips);
             }
+            if (Array.isArray(savedPlaylists)) {
+              playlistsRef.current = savedPlaylists;
+              setPlaylists(savedPlaylists);
+            }
             isDataLoadedRef.current = true;
             // Request latest live playback status and active sounds from main window
             window.soundboardAPI?.sendIpcCommand?.('request-sync-from-main');
@@ -323,12 +349,17 @@ export const App: React.FC = () => {
         }
 
         // 1. First thing on app launch: Always read the 4 JSON files directly
-        const [savedSettings, rawSounds, savedDeleted, savedClips] = await Promise.all([
+        const [savedSettings, rawSounds, savedDeleted, savedClips, savedPlaylists] = await Promise.all([
           window.soundboardAPI.loadSettings(),
           window.soundboardAPI.loadSounds(),
           window.soundboardAPI.loadDeletedSounds ? window.soundboardAPI.loadDeletedSounds() : Promise.resolve([]),
           window.soundboardAPI.loadVideoClips ? window.soundboardAPI.loadVideoClips() : Promise.resolve([]),
+          window.soundboardAPI.loadPlaylists ? window.soundboardAPI.loadPlaylists() : Promise.resolve([]),
         ]);
+        if (Array.isArray(savedPlaylists)) {
+          playlistsRef.current = savedPlaylists;
+          setPlaylists(savedPlaylists);
+        }
 
         let effectiveSettings = savedSettings ? { ...DEFAULT_SETTINGS, ...savedSettings, recordSource: 'all' as const } : DEFAULT_SETTINGS;
         const themeDef = getTheme(savedSettings?.theme, savedSettings?.accentColor);
@@ -479,6 +510,12 @@ export const App: React.FC = () => {
     const cleanupPanic = !isStandaloneOverlay
       ? window.soundboardAPI.onPanicHotkeyTriggered((payload) => {
           handleStopAll(!!payload?.skipRemoteLog);
+        })
+      : () => {};
+
+    const cleanupPlaylistPanic = !isStandaloneOverlay && window.soundboardAPI.onPlaylistPanicHotkeyTriggered
+      ? window.soundboardAPI.onPlaylistPanicHotkeyTriggered(() => {
+          handleStopPlaylistOnly();
         })
       : () => {};
 
@@ -651,6 +688,100 @@ export const App: React.FC = () => {
         })
       : () => {};
 
+    const cleanupPlaylistsSync = window.soundboardAPI.onIpcCommand
+      ? window.soundboardAPI.onIpcCommand('playlists-updated', (nextLists: PlaylistItem[]) => {
+          if (Array.isArray(nextLists)) {
+            playlistsRef.current = nextLists;
+            setPlaylists(nextLists);
+          }
+        })
+      : () => {};
+
+    const cleanupQueueStateSync = isStandaloneOverlay && window.soundboardAPI.onIpcCommand
+      ? window.soundboardAPI.onIpcCommand('queue-state-updated', (nextQ: PlaylistQueueState | null) => {
+          setActiveQueue(nextQ || null);
+        })
+      : () => {};
+
+    const cleanupLiveQueueAction = !isStandaloneOverlay && window.soundboardAPI.onIpcCommand
+      ? window.soundboardAPI.onIpcCommand('live-queue-action', (payload: { action: string; index?: number }) => {
+          if (!payload?.action) return;
+          if (payload.action === 'next') handleQueueNext();
+          else if (payload.action === 'prev') handleQueuePrev();
+          else if (payload.action === 'shuffle') handleToggleQueueShuffle();
+          else if (payload.action === 'repeat') handleCycleQueueRepeat();
+          else if (payload.action === 'jump' && typeof payload.index === 'number') handleQueueJump(payload.index);
+          else if (payload.action === 'remove' && typeof payload.index === 'number') handleQueueRemove(payload.index);
+          else if (payload.action === 'clear') handleQueueClear();
+        })
+      : () => {};
+
+    const cleanupRemotePlayPlaylist = !isStandaloneOverlay && window.soundboardAPI.onIpcCommand
+      ? window.soundboardAPI.onIpcCommand(
+          'remote-play-playlist',
+          ({ playlistId, shuffle, startIndex }: { playlistId: string; shuffle?: boolean; startIndex?: number }) => {
+            const pl = playlistsRef.current.find((p) => p.id === playlistId);
+            if (pl) {
+              playPlaylistQueue(pl, startIndex ?? 0, !!shuffle);
+            }
+          }
+        )
+      : () => {};
+
+    const cleanupNaturalEnd = !isStandaloneOverlay
+      ? audioEngine.onNaturalTrackEnd((endedSoundId) => {
+          const q = activeQueueRef.current;
+          if (!q || q.order.length === 0) return;
+          const curTrack = q.order[q.currentIndex];
+          if (!curTrack || curTrack.id !== endedSoundId) return;
+
+          if (q.repeatMode === 'one') {
+            startQueuedTrack(q.playlistId, curTrack, false);
+            return;
+          }
+
+          let nextIdx = q.currentIndex + 1;
+          if (nextIdx >= q.order.length) {
+            if (q.repeatMode === 'all') {
+              nextIdx = 0;
+            } else {
+              updateActiveQueue(null);
+              return;
+            }
+          }
+          const nextTrack = q.order[nextIdx];
+          if (nextTrack) {
+            updateActiveQueue({ ...q, currentIndex: nextIdx });
+            startQueuedTrack(q.playlistId, nextTrack, false);
+          } else {
+            updateActiveQueue(null);
+          }
+        })
+      : () => {};
+
+    const cleanupBgDlProgress = !isStandaloneOverlay && window.soundboardAPI?.onYouTubeDownloadProgress
+      ? window.soundboardAPI.onYouTubeDownloadProgress((payload) => {
+          if (!payload?.url) return;
+          setBgDownloads((prev) => {
+            if (payload.stage === 'done' || payload.stage === 'error') {
+              const next = { ...prev };
+              delete next[payload.url];
+              return next;
+            }
+            const existing = prev[payload.url];
+            return {
+              ...prev,
+              [payload.url]: {
+                url: payload.url,
+                title: payload.title || existing?.title || 'Downloading song...',
+                percent: payload.percent,
+                stage: payload.stage,
+              },
+            };
+          });
+        })
+      : () => {};
+
     const cleanupOpenAddModal = window.soundboardAPI.onIpcCommand
       ? window.soundboardAPI.onIpcCommand('open-add-sound-modal', () => {
           setIsYouTubeModalOpen(true);
@@ -669,6 +800,10 @@ export const App: React.FC = () => {
             if (soundsRef.current.length > 0) {
               window.soundboardAPI?.sendIpcCommand?.('sync-sounds-updated', soundsRef.current);
             }
+            if (playlistsRef.current.length > 0) {
+              window.soundboardAPI?.sendIpcCommand?.('sync-playlists-updated', playlistsRef.current);
+            }
+            window.soundboardAPI?.sendIpcCommand?.('sync-queue-state', activeQueueRef.current);
             window.soundboardAPI?.sendIpcCommand?.('sync-settings-changed', settingsRef.current);
           }
         })
@@ -729,6 +864,7 @@ export const App: React.FC = () => {
       cleanupTriggerVideoClip();
       cleanupHotkeys();
       cleanupPanic();
+      cleanupPlaylistPanic();
       cleanupRepeatLast();
       cleanupOverlay();
       cleanupRecord();
@@ -746,6 +882,12 @@ export const App: React.FC = () => {
       cleanupLiveSeek();
       cleanupLiveSkip();
       cleanupLiveTogglePause();
+      cleanupPlaylistsSync();
+      cleanupQueueStateSync();
+      cleanupLiveQueueAction();
+      cleanupRemotePlayPlaylist();
+      cleanupNaturalEnd();
+      cleanupBgDlProgress();
       cleanupOpenAddModal();
       cleanupRequestOverlaySync();
     };
@@ -964,10 +1106,49 @@ export const App: React.FC = () => {
     }, 450);
   };
 
-  // Stop all sounds
+  const handleStopPlaylistOnly = () => {
+    const q = activeQueueRef.current;
+    const curTrackId = q?.order?.[q.currentIndex]?.id;
+    if (curTrackId) {
+      audioEngine.stopSound(curTrackId);
+    }
+    updateActiveQueue(null);
+  };
+
+  // Stop all sounds (optionally keeping active playlist music playing if enabled in Settings)
   const handleStopAll = (skipRemoteLog: unknown = false) => {
     triggerStopAllFeedback();
+    const keepPlaylist = !!settingsRef.current?.keepPlaylistOnPanic;
+    const curQueue = activeQueueRef.current;
+    const curTrackId = curQueue?.order?.[curQueue.currentIndex]?.id;
+    const preservePlaylistTrack = !!(
+      keepPlaylist &&
+      curTrackId &&
+      audioEngine.getActiveSoundIds().includes(curTrackId)
+    );
+
+    if (preservePlaylistTrack && curTrackId) {
+      audioEngine.stopAll(new Set([curTrackId]));
+      setActiveSoundIds([curTrackId]);
+      const keptActor = activeActorsRef.current[curTrackId];
+      const nextPlaybacks = keptActor ? [keptActor] : [];
+      setActivePlaybacks(nextPlaybacks);
+      activeActorsRef.current = keptActor ? { [curTrackId]: keptActor } : {};
+      pendingActorsRef.current = {};
+      if (window.soundboardAPI?.sendIpcCommand) {
+        window.soundboardAPI.sendIpcCommand('sync-active-playbacks', nextPlaybacks);
+        if (skipRemoteLog !== true) {
+          window.soundboardAPI.sendIpcCommand('record-desktop-activity', {
+            type: 'stop',
+            action: 'Stopped soundboard sounds (kept playlist)',
+          });
+        }
+      }
+      return;
+    }
+
     audioEngine.stopAll();
+    updateActiveQueue(null);
     setActiveSoundIds([]);
     setActivePlaybacks([]);
     activeActorsRef.current = {};
@@ -981,6 +1162,375 @@ export const App: React.FC = () => {
         });
       }
     }
+  };
+
+  // Playlist persistence & music queue helpers
+  const persistPlaylists = (nextLists: PlaylistItem[]) => {
+    setPlaylists(nextLists);
+    playlistsRef.current = nextLists;
+    window.soundboardAPI?.savePlaylists?.(nextLists).catch(() => {});
+  };
+
+  const updateActiveQueue = (next: PlaylistQueueState | null) => {
+    setActiveQueue(next);
+    activeQueueRef.current = next;
+    if (!isStandaloneOverlay) {
+      window.soundboardAPI?.sendIpcCommand?.('sync-queue-state', next);
+    }
+  };
+
+  const playlistTrackToSoundItem = (track: PlaylistTrack, playlistId?: string): SoundItem => {
+    const pl = playlistId ? playlistsRef.current.find((p) => p.id === playlistId) : null;
+    const plVol = pl?.volume ?? 100;
+    const trVol = track.volume ?? 100;
+    const effectiveVol = Math.max(0, Math.min(200, Math.round((trVol * plVol) / 100)));
+    return {
+      id: track.id,
+      title: track.title,
+      author: track.author || 'Playlist',
+      source: 'youtube',
+      audioPath: track.audioPath,
+      audioData: track.audioData || '',
+      thumbnail: track.thumbnail || '',
+      duration: track.duration || 0,
+      hotkey: '',
+      volume: effectiveVol,
+      reproductionMode: 'stop',
+      reproductionOptions: {
+        stopOtherSounds: true,
+        muteOtherSounds: false,
+        muteVoice: false,
+        loop: false,
+      },
+      playCount: 0,
+      isFavorite: false,
+      dateAdded: track.dateAdded || Date.now(),
+    };
+  };
+
+  const startQueuedTrack = (playlistId: string, track: PlaylistTrack, useCrossfade = true) => {
+    const pl = playlistsRef.current.find((p) => p.id === playlistId);
+    const activeIds = audioEngine.getActiveSoundIds();
+    const isSameTrack = activeIds.includes(track.id);
+    const fadeSec = useCrossfade && !isSameTrack ? pl?.crossfadeSeconds ?? 1.5 : 0;
+    if (fadeSec > 0 && activeIds.length > 0) {
+      audioEngine.fadeOutAll(Math.round(fadeSec * 1000));
+    } else {
+      audioEngine.stopAll();
+    }
+    audioEngine.triggerSound(playlistTrackToSoundItem(track, playlistId), soundsRef.current);
+  };
+
+  const handleCreatePlaylist = (name: string, coverImage?: string) => {
+    const now = Date.now();
+    const created: PlaylistItem = {
+      id: `pl_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      name: name.trim().slice(0, 64),
+      tracks: [],
+      volume: 100,
+      crossfadeSeconds: 1.5,
+      ...(coverImage ? { coverImage } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    persistPlaylists([created, ...playlistsRef.current]);
+    return created;
+  };
+
+  const handleDuplicatePlaylist = (pl: PlaylistItem) => {
+    const now = Date.now();
+    const copy: PlaylistItem = {
+      ...pl,
+      id: `pl_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      name: `${pl.name} (Copy)`,
+      tracks: (pl.tracks || []).map((t, i) => ({
+        ...t,
+        id: `plt_${now}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+      })),
+      createdAt: now,
+      updatedAt: now,
+    };
+    persistPlaylists([copy, ...playlistsRef.current]);
+  };
+
+  const handleCancelDownload = (url: string) => {
+    cancelledDownloadUrlsRef.current.add(url);
+    window.soundboardAPI?.cancelYouTubeDownload?.(url).catch(() => {});
+    setBgDownloads((prev) => {
+      const next = { ...prev };
+      delete next[url];
+      return next;
+    });
+  };
+
+  const handleCancelAllDownloads = () => {
+    bulkImportCancelGenRef.current += 1;
+    setQueuedImportCount(0);
+    Object.keys(bgDownloads).forEach((u) => cancelledDownloadUrlsRef.current.add(u));
+    window.soundboardAPI?.cancelYouTubeDownload?.().catch(() => {});
+    setBgDownloads({});
+  };
+
+  const handleImportYouTubePlaylist = (
+    entries: YouTubeSearchResult[],
+    playlistName: string,
+    targetPlaylistId?: string,
+    coverImage?: string
+  ) => {
+    if (!entries || entries.length === 0) return;
+    let plId = targetPlaylistId;
+    let resolvedPlName = playlistName || 'Playlist';
+    if (!plId) {
+      const created = handleCreatePlaylist(resolvedPlName, coverImage);
+      plId = created.id;
+      resolvedPlName = created.name;
+    } else {
+      const existingPl = playlistsRef.current.find((p) => p.id === plId);
+      if (existingPl) resolvedPlName = existingPl.name;
+    }
+
+    const gen = bulkImportCancelGenRef.current;
+    entries.forEach((e) => cancelledDownloadUrlsRef.current.delete(e.url));
+    setQueuedImportCount((prev) => prev + entries.length);
+    setImportSummary(null);
+
+    // Download selected tracks with a 2-worker concurrent pool (avoids YouTube rate-limit empty data blocks)
+    const CONCURRENCY = 2;
+    let cursor = 0;
+    let downloadedCount = 0;
+    let cancelledCount = 0;
+    const failedTracks: Array<{ title: string; reason: string }> = [];
+
+    const runWorker = async () => {
+      while (true) {
+        if (bulkImportCancelGenRef.current !== gen) {
+          break;
+        }
+        const idx = cursor;
+        if (idx >= entries.length) break;
+        cursor += 1;
+        const entry = entries[idx];
+
+        if (cancelledDownloadUrlsRef.current.has(entry.url)) {
+          cancelledCount += 1;
+          setQueuedImportCount((prev) => Math.max(0, prev - 1));
+          continue;
+        }
+        try {
+          const dl = await window.soundboardAPI!.downloadYouTubeAudio(
+            entry.url,
+            entry.title,
+            true,
+            resolvedPlName
+          );
+          if (bulkImportCancelGenRef.current !== gen || cancelledDownloadUrlsRef.current.has(entry.url)) {
+            cancelledCount += 1;
+            continue;
+          }
+          const newTrack: PlaylistTrack = {
+            id: `plt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            title: dl.title,
+            author: dl.author,
+            audioPath: dl.filePath,
+            audioData: '',
+            thumbnail: dl.thumbnail || entry.thumbnail,
+            duration: dl.duration || entry.durationSec || 0,
+            volume: 100,
+            dateAdded: Date.now(),
+          };
+          const latest = playlistsRef.current.find((p) => p.id === plId);
+          if (!latest) break;
+          setPlaylists((prev) => {
+            const next = prev.map((p) =>
+              p.id === plId
+                ? { ...p, tracks: [...(p.tracks || []), newTrack], updatedAt: Date.now() }
+                : p
+            );
+            playlistsRef.current = next;
+            window.soundboardAPI?.savePlaylists?.(next).catch(() => {});
+            return next;
+          });
+          downloadedCount += 1;
+        } catch (err: any) {
+          const rawMsg = String(err?.message || err || 'Download failed')
+            .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+            .trim();
+          if (/cancel/i.test(rawMsg)) {
+            cancelledCount += 1;
+          } else {
+            failedTracks.push({ title: entry.title || entry.url, reason: rawMsg || 'Unavailable' });
+          }
+          console.warn('Skipped track during playlist import:', entry.title, err);
+        } finally {
+          setQueuedImportCount((prev) => Math.max(0, prev - 1));
+        }
+      }
+    };
+
+    const workerCount = Math.min(CONCURRENCY, entries.length);
+    Promise.all(Array.from({ length: workerCount }, () => runWorker())).then(() => {
+      let unstarted = 0;
+      if (bulkImportCancelGenRef.current !== gen) {
+        unstarted = Math.max(0, entries.length - cursor);
+        if (unstarted > 0) {
+          setQueuedImportCount((prev) => Math.max(0, prev - unstarted));
+        }
+      }
+      setImportSummary({
+        playlistId: plId!,
+        playlistName: resolvedPlName,
+        total: entries.length,
+        downloaded: downloadedCount,
+        failed: failedTracks,
+        cancelled: cancelledCount + unstarted,
+      });
+    });
+  };
+
+  const handleUpdatePlaylist = (updated: PlaylistItem) => {
+    persistPlaylists(playlistsRef.current.map((p) => (p.id === updated.id ? updated : p)));
+    // Live-update volume of currently playing track if it belongs to this playlist
+    const q = activeQueueRef.current;
+    if (q && q.playlistId === updated.id) {
+      const cur = q.order[q.currentIndex];
+      const freshTrack = (updated.tracks || []).find((t) => t.id === cur?.id);
+      if (freshTrack) {
+        const eff = Math.max(0, Math.min(200, Math.round(((freshTrack.volume ?? 100) * (updated.volume ?? 100)) / 100)));
+        audioEngine.setSoundVolume(freshTrack.id, eff);
+      }
+    }
+  };
+
+  const handleDeletePlaylist = (playlistId: string) => {
+    persistPlaylists(playlistsRef.current.filter((p) => p.id !== playlistId));
+    if (activeQueueRef.current?.playlistId === playlistId) {
+      updateActiveQueue(null);
+    }
+  };
+
+  const shuffleArray = <T,>(arr: T[]): T[] => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const resolvePlaylistTracks = (pl: PlaylistItem): PlaylistTrack[] => {
+    if (Array.isArray(pl.tracks) && pl.tracks.length > 0) return pl.tracks;
+    // Legacy soundIds fallback
+    if (Array.isArray(pl.soundIds) && pl.soundIds.length > 0) {
+      return pl.soundIds
+        .map((id) => soundsRef.current.find((s) => s.id === id))
+        .filter((s): s is SoundItem => !!s)
+        .map((s) => ({
+          id: s.id,
+          title: s.title,
+          author: s.author,
+          audioPath: s.audioPath,
+          audioData: s.audioData,
+          thumbnail: s.thumbnail,
+          duration: s.duration || 0,
+          dateAdded: s.dateAdded || Date.now(),
+        }));
+    }
+    return [];
+  };
+
+  const playPlaylistQueue = (pl: PlaylistItem, startIndex = 0, shuffle = false) => {
+    const tracks = resolvePlaylistTracks(pl);
+    if (tracks.length === 0) return;
+
+    let order = [...tracks];
+    let idx = Math.max(0, Math.min(order.length - 1, startIndex));
+    if (shuffle) {
+      order = shuffleArray(order);
+      idx = 0;
+    }
+
+    const nextQueue: PlaylistQueueState = {
+      playlistId: pl.id,
+      playlistName: pl.name,
+      order,
+      currentIndex: idx,
+      isShuffle: shuffle,
+      repeatMode: activeQueueRef.current?.repeatMode || 'all',
+    };
+    updateActiveQueue(nextQueue);
+
+    const track = order[idx];
+    if (track) {
+      startQueuedTrack(pl.id, track, false);
+    }
+  };
+
+  const handleQueueNext = () => {
+    const q = activeQueueRef.current;
+    if (!q || q.order.length === 0) return;
+    let nextIdx = q.currentIndex + 1;
+    if (nextIdx >= q.order.length) nextIdx = q.repeatMode === 'off' ? q.order.length - 1 : 0;
+    const track = q.order[nextIdx];
+    if (!track) return;
+    updateActiveQueue({ ...q, currentIndex: nextIdx });
+    startQueuedTrack(q.playlistId, track, true);
+  };
+
+  const handleQueuePrev = () => {
+    const q = activeQueueRef.current;
+    if (!q || q.order.length === 0) return;
+    let prevIdx = q.currentIndex - 1;
+    if (prevIdx < 0) prevIdx = q.repeatMode === 'off' ? 0 : q.order.length - 1;
+    const track = q.order[prevIdx];
+    if (!track) return;
+    updateActiveQueue({ ...q, currentIndex: prevIdx });
+    startQueuedTrack(q.playlistId, track, true);
+  };
+
+  const handleQueueJump = (index: number) => {
+    const q = activeQueueRef.current;
+    if (!q || index < 0 || index >= q.order.length) return;
+    const track = q.order[index];
+    if (!track) return;
+    updateActiveQueue({ ...q, currentIndex: index });
+    startQueuedTrack(q.playlistId, track, true);
+  };
+
+  const handleQueueRemove = (index: number) => {
+    const q = activeQueueRef.current;
+    if (!q || index < 0 || index >= q.order.length || index === q.currentIndex) return;
+    const nextOrder = q.order.filter((_, i) => i !== index);
+    const nextIdx = index < q.currentIndex ? q.currentIndex - 1 : q.currentIndex;
+    updateActiveQueue({ ...q, order: nextOrder, currentIndex: nextIdx });
+  };
+
+  const handleQueueClear = () => {
+    audioEngine.stopAll();
+    updateActiveQueue(null);
+  };
+
+  const handleToggleQueueShuffle = () => {
+    const q = activeQueueRef.current;
+    if (!q) return;
+    const currentTrack = q.order[q.currentIndex];
+    if (!currentTrack) return;
+    const nextShuffle = !q.isShuffle;
+    if (nextShuffle) {
+      const rest = shuffleArray(q.order.filter((t) => t.id !== currentTrack.id));
+      updateActiveQueue({ ...q, isShuffle: true, order: [currentTrack, ...rest], currentIndex: 0 });
+    } else {
+      const pl = playlistsRef.current.find((p) => p.id === q.playlistId);
+      const base = pl ? resolvePlaylistTracks(pl) : q.order;
+      const newIdx = Math.max(0, base.findIndex((t) => t.id === currentTrack.id));
+      updateActiveQueue({ ...q, isShuffle: false, order: base, currentIndex: newIdx });
+    }
+  };
+
+  const handleCycleQueueRepeat = () => {
+    const q = activeQueueRef.current;
+    if (!q) return;
+    const nextMode = q.repeatMode === 'off' ? 'all' : q.repeatMode === 'all' ? 'one' : 'off';
+    updateActiveQueue({ ...q, repeatMode: nextMode });
   };
 
   // Handle YouTube Download (reuses prefetched preview audio if already downloaded)
@@ -1000,7 +1550,7 @@ export const App: React.FC = () => {
         author: downloaded.author,
         source: 'youtube',
         audioPath: downloaded.filePath,
-        audioData: downloaded.audioData,
+        audioData: '',
         thumbnail: downloaded.thumbnail || item.thumbnail,
         duration: downloaded.duration || item.durationSec || 0,
         hotkey: '',
@@ -1504,6 +2054,35 @@ export const App: React.FC = () => {
           accentColor={currentTheme.accent}
           sounds={sounds}
           videoClips={videoClips}
+          playlists={playlists}
+          activeQueue={activeQueue}
+          onCreatePlaylist={handleCreatePlaylist}
+          onDuplicatePlaylist={handleDuplicatePlaylist}
+          onUpdatePlaylist={handleUpdatePlaylist}
+          onDeletePlaylist={handleDeletePlaylist}
+          onImportYouTubePlaylist={handleImportYouTubePlaylist}
+          onQueueAction={(payload) => {
+            if (window.soundboardAPI?.sendIpcCommand) {
+              window.soundboardAPI.sendIpcCommand('sync-queue-action', payload);
+            } else {
+              if (payload.action === 'next') handleQueueNext();
+              else if (payload.action === 'prev') handleQueuePrev();
+              else if (payload.action === 'shuffle') handleToggleQueueShuffle();
+              else if (payload.action === 'repeat') handleCycleQueueRepeat();
+              else if (payload.action === 'clear') handleQueueClear();
+            }
+          }}
+          onPlayPlaylist={(pl, startIndex, shuffle) => {
+            if (window.soundboardAPI?.sendIpcCommand) {
+              window.soundboardAPI.sendIpcCommand('sync-play-playlist', {
+                playlistId: pl.id,
+                startIndex: startIndex ?? 0,
+                shuffle: !!shuffle,
+              });
+            } else {
+              playPlaylistQueue(pl, startIndex ?? 0, !!shuffle);
+            }
+          }}
           cardSize={settings.cardSize}
           onToggleCardSize={() =>
             handleSaveSettings({
@@ -1675,6 +2254,7 @@ export const App: React.FC = () => {
               }
             }}
             clipsCount={videoClips.length}
+            playlistsCount={playlists.length}
             totalSounds={sounds.length}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
@@ -1990,6 +2570,25 @@ export const App: React.FC = () => {
                       );
                     })()}
                   </div>
+                ) : activeView === 'playlists' ? (
+                  <PlaylistsView
+                    playlists={playlists}
+                    sounds={sounds}
+                    activeSoundIds={activeSoundIds}
+                    pausedSoundIds={pausedSoundIds}
+                    activeQueue={activeQueue}
+                    searchQuery={searchQuery}
+                    accentColor={settings.accentColor}
+                    initialSelectedPlaylistId={openPlaylistId}
+                    onClearInitialSelectedPlaylist={() => setOpenPlaylistId(null)}
+                    onCreatePlaylist={handleCreatePlaylist}
+                    onDuplicatePlaylist={handleDuplicatePlaylist}
+                    onUpdatePlaylist={handleUpdatePlaylist}
+                    onDeletePlaylist={handleDeletePlaylist}
+                    onPlayPlaylist={playPlaylistQueue}
+                    onStopPlaylist={handleQueueClear}
+                    onImportYouTubePlaylist={handleImportYouTubePlaylist}
+                  />
                 ) : (
                   /* Sounds Library: Unified Filter + Sort Row & Single Recently-Added Grid */
                   <div key="sounds-view" className="space-y-5 prism-view-enter">
@@ -2105,6 +2704,75 @@ export const App: React.FC = () => {
                             : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 content-start auto-rows-max items-start'
                         }
                       >
+                        {/* Active Playing Playlist Card — Only visible while a playlist song is playing */}
+                        {(() => {
+                          if (!activeQueue) return null;
+                          const isPlaylistActivelyPlaying = activeQueue.order.some((t) =>
+                            activeSoundIds.includes(t.id)
+                          );
+                          if (!isPlaylistActivelyPlaying) return null;
+                          const activePl = playlists.find((p) => p.id === activeQueue.playlistId);
+                          if (!activePl) return null;
+                          const curTrack = activeQueue.order[activeQueue.currentIndex];
+                          const isCompact = settings.cardSize === 'compact';
+                          return (
+                            <div
+                              key={`active_pl_${activePl.id}`}
+                              onClick={() => {
+                                setOpenPlaylistId(activePl.id);
+                                setActiveView('playlists');
+                              }}
+                              title={`Open playlist "${activePl.name}"`}
+                              className="col-span-2 row-span-2 self-stretch h-full group relative flex flex-col select-none cursor-pointer"
+                            >
+                              <div
+                                className={`frosted-card relative flex flex-col flex-1 h-full ${
+                                  isCompact ? 'p-2 rounded-[18px]' : 'p-2.5 rounded-[22px]'
+                                } border border-accent/45 bg-[#16161b] hover:bg-[#1a1a22] shadow-[0_0_28px_rgba(56,189,248,0.18)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] active:scale-[0.99] overflow-hidden`}
+                              >
+                                <div className="relative z-10 w-full flex-1 min-h-0 rounded-[14px] bg-[#09090c] border border-white/[0.06] overflow-hidden flex items-center justify-center">
+                                  <PlaylistCover
+                                    tracks={activePl.tracks || []}
+                                    coverImage={activePl.coverImage}
+                                    sizeClass="w-full h-full !rounded-none !border-0"
+                                  />
+                                  <span
+                                    className="absolute top-2 left-2 w-7 h-7 rounded-full bg-black/50 backdrop-blur-sm border border-white/15 text-white/90 flex items-center justify-center z-20"
+                                    title="Playlist"
+                                  >
+                                    <ListMusic size={14} />
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleQueueClear();
+                                    }}
+                                    title="Stop playlist"
+                                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/55 hover:bg-rose-500/85 backdrop-blur-sm border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer z-20"
+                                  >
+                                    <Square size={10} className="fill-current" />
+                                  </button>
+                                  <div className="absolute bottom-2 right-2 px-2.5 py-0.5 rounded-[20px] bg-black/80 border border-white/[0.12] text-[11px] font-mono text-zinc-100 font-medium z-20 pointer-events-none tabular-nums">
+                                    {activeQueue.currentIndex + 1}/{activeQueue.order.length}
+                                  </div>
+                                </div>
+                                <div className={`relative z-10 shrink-0 ${isCompact ? 'mt-2 px-0.5' : 'mt-2.5 px-1'}`}>
+                                  <h4 className={`${isCompact ? 'text-[12.5px]' : 'text-[14px]'} font-medium text-zinc-100 truncate leading-snug`}>
+                                    <span className="text-accent font-semibold">{activePl.name}</span>
+                                    {curTrack ? (
+                                      <>
+                                        <span className="text-zinc-500 mx-1.5">|</span>
+                                        <span>{curTrack.title}</span>
+                                      </>
+                                    ) : null}
+                                  </h4>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
                         {filteredSounds.map((sound) => (
                           <SoundCard
                             key={sound.id}
@@ -2146,14 +2814,163 @@ export const App: React.FC = () => {
                 )}
               </main>
 
+              {/* Background YouTube Downloads Floating Widget (visible when modal is closed) */}
+              {!isYouTubeModalOpen && (Object.keys(bgDownloads).length > 0 || queuedImportCount > 0) && (
+                <div className="absolute bottom-[74px] right-4 z-40 w-80 space-y-1.5 pointer-events-auto">
+                  {(queuedImportCount > 1 || Object.keys(bgDownloads).length > 1) && (
+                    <div className="flex items-center justify-between px-3 py-1.5 rounded-xl frosted-dropdown bg-[#111115] border border-white/[0.1] shadow-lg">
+                      <span className="text-[11px] font-medium text-zinc-300 tabular-nums">
+                        Downloading {Math.max(queuedImportCount, Object.keys(bgDownloads).length)} songs
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCancelAllDownloads}
+                        className="px-2 py-0.5 rounded-full bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/35 text-rose-200 text-[10.5px] font-semibold transition-colors cursor-pointer"
+                      >
+                        Stop all
+                      </button>
+                    </div>
+                  )}
+                  {Object.values(bgDownloads).map((dl) => {
+                    const pct = Math.round(dl.percent || 0);
+                    const isProcessing = dl.stage === 'processing';
+                    return (
+                      <div
+                        key={dl.url}
+                        className="relative overflow-hidden px-3.5 py-2.5 rounded-2xl frosted-dropdown bg-[#111115] border border-white/[0.1] shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Download size={13} className="text-accent animate-pulse shrink-0" />
+                            <span className="text-[12px] font-medium text-white truncate">
+                              {dl.title || 'Downloading song...'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono text-[10.5px] font-semibold text-accent tabular-nums">
+                              {isProcessing ? 'Saving...' : `${pct}%`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelDownload(dl.url)}
+                              title="Stop download"
+                              className="w-5 h-5 rounded-full bg-white/[0.06] hover:bg-rose-500/30 text-zinc-400 hover:text-rose-200 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="mt-2 h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                          <div
+                            className="h-full bg-accent rounded-full transition-all duration-200"
+                            style={{ width: `${Math.max(4, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Playlist Import Finished Summary Card */}
+              {importSummary && Object.keys(bgDownloads).length === 0 && queuedImportCount === 0 && (
+                <div className="absolute bottom-[74px] right-4 z-40 w-84 rounded-2xl frosted-modal bg-[#0d0d10] border border-white/[0.1] shadow-[0_16px_40px_rgba(0,0,0,0.6)] p-4 space-y-3 pointer-events-auto">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-white truncate">
+                        {importSummary.playlistName}
+                      </p>
+                      <p className="text-[11.5px] text-zinc-400 mt-0.5 tabular-nums">
+                        <span className="text-emerald-400 font-semibold">
+                          {importSummary.downloaded} downloaded
+                        </span>
+                        {importSummary.failed.length > 0 && (
+                          <>
+                            {' · '}
+                            <span className="text-rose-400 font-semibold">
+                              {importSummary.failed.length} failed
+                            </span>
+                          </>
+                        )}
+                        {importSummary.cancelled > 0 && (
+                          <>
+                            {' · '}
+                            <span className="text-amber-300 font-medium">
+                              {importSummary.cancelled} stopped
+                            </span>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setImportSummary(null)}
+                      className="w-6 h-6 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+
+                  {importSummary.failed.length > 0 && (
+                    <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5 space-y-1.5">
+                      <p className="text-[10.5px] font-semibold uppercase tracking-wider text-rose-300">
+                        Failed Songs ({importSummary.failed.length})
+                      </p>
+                      <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                        {importSummary.failed.map((f, idx) => (
+                          <div key={idx} className="text-[11px] leading-snug">
+                            <p className="text-zinc-100 font-medium truncate" title={f.title}>
+                              {f.title}
+                            </p>
+                            {f.reason && (
+                              <p className="text-[10px] text-rose-300/80 truncate" title={f.reason}>
+                                {f.reason}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setImportSummary(null)}
+                      className="h-7.5 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-[11px] font-medium cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenPlaylistId(importSummary.playlistId);
+                        setActiveView('playlists');
+                        setImportSummary(null);
+                      }}
+                      className="h-7.5 px-3.5 rounded-full bg-accent text-accent-contrast text-[11px] font-semibold cursor-pointer"
+                    >
+                      Open Playlist
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Bottom Dock Player Bar (Shows playing or selected sound + Phone connected status chip) */}
               <div className="absolute bottom-0 left-0 right-0 pointer-events-none z-50 [isolation:isolate]">
                 {(() => {
+                  const activeQueuedTrack =
+                    activeQueue && activeQueue.order[activeQueue.currentIndex]
+                      ? playlistTrackToSoundItem(activeQueue.order[activeQueue.currentIndex])
+                      : null;
                   const playingSound =
                     activeSoundIds.length > 0
-                      ? sounds.find((s) => s.id === activeSoundIds[activeSoundIds.length - 1]) || null
+                      ? sounds.find((s) => s.id === activeSoundIds[activeSoundIds.length - 1]) ||
+                        (activeQueuedTrack && activeSoundIds.includes(activeQueuedTrack.id)
+                          ? activeQueuedTrack
+                          : null)
                       : null;
-                  const playerSound = playingSound || selectedSound;
+                  const playerSound = playingSound || activeQueuedTrack || selectedSound;
                   const isPlayerSoundPlaying = !!(playerSound && activeSoundIds.includes(playerSound.id));
                   const progress =
                     playerSound && isPlayerSoundPlaying ? playbackProgressMap[playerSound.id] || 0 : 0;
@@ -2225,6 +3042,14 @@ export const App: React.FC = () => {
                             audioEngine.togglePlayPauseSound(playerSound.id);
                           }
                         }}
+                        activeQueue={activeQueue}
+                        onQueuePrev={handleQueuePrev}
+                        onQueueNext={handleQueueNext}
+                        onToggleQueueShuffle={handleToggleQueueShuffle}
+                        onCycleQueueRepeat={handleCycleQueueRepeat}
+                        onQueueJump={handleQueueJump}
+                        onQueueRemove={handleQueueRemove}
+                        onQueueClear={handleQueueClear}
                         phoneConnectedCount={remoteStatus?.connectedClients || 0}
                         phoneServerRunning={!!remoteStatus?.running}
                         onOpenPhoneRemote={() => setIsRemoteModalOpen(true)}
@@ -2413,6 +3238,35 @@ export const App: React.FC = () => {
           enableFrostedGlass={settings.enableFrostedGlass !== false}
           sounds={sounds}
           videoClips={videoClips}
+          playlists={playlists}
+          activeQueue={activeQueue}
+          onCreatePlaylist={handleCreatePlaylist}
+          onDuplicatePlaylist={handleDuplicatePlaylist}
+          onUpdatePlaylist={handleUpdatePlaylist}
+          onDeletePlaylist={handleDeletePlaylist}
+          onImportYouTubePlaylist={handleImportYouTubePlaylist}
+          onQueueAction={(payload) => {
+            if (window.soundboardAPI?.sendIpcCommand) {
+              window.soundboardAPI.sendIpcCommand('sync-queue-action', payload);
+            } else {
+              if (payload.action === 'next') handleQueueNext();
+              else if (payload.action === 'prev') handleQueuePrev();
+              else if (payload.action === 'shuffle') handleToggleQueueShuffle();
+              else if (payload.action === 'repeat') handleCycleQueueRepeat();
+              else if (payload.action === 'clear') handleQueueClear();
+            }
+          }}
+          onPlayPlaylist={(pl, startIndex, shuffle) => {
+            if (window.soundboardAPI?.sendIpcCommand) {
+              window.soundboardAPI.sendIpcCommand('sync-play-playlist', {
+                playlistId: pl.id,
+                startIndex: startIndex ?? 0,
+                shuffle: !!shuffle,
+              });
+            } else {
+              playPlaylistQueue(pl, startIndex ?? 0, !!shuffle);
+            }
+          }}
           cardSize={settings.cardSize}
           onToggleCardSize={() =>
             handleSaveSettings({

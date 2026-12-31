@@ -22,8 +22,20 @@ import {
   Bell,
   MoreVertical,
   LogOut,
+  ListMusic,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Repeat,
+  Repeat1,
+  ArrowLeft,
+  Pencil,
+  ChevronUp,
+  ChevronDown,
+  Volume2,
+  Check,
 } from 'lucide-react';
-import { SoundItem, VideoClipItem, YouTubeSearchResult, RemoteGuestPermissions, ActivePlaybackEntry, RemoteActivityEvent } from '../types';
+import { SoundItem, VideoClipItem, PlaylistItem, PlaylistTrack, PlaylistQueueState, YouTubeSearchResult, RemoteGuestPermissions, ActivePlaybackEntry, RemoteActivityEvent } from '../types';
 import {
   RemoteStateSnapshot,
   RemoteSettingsSnapshot,
@@ -49,6 +61,12 @@ import {
   uploadSoundFile,
   updateVideoClip,
   deleteVideoClip,
+  playPlaylist,
+  createPlaylist,
+  updatePlaylist,
+  deletePlaylist,
+  addYouTubeTrackToPlaylist,
+  sendQueueAction,
 } from './api';
 import { PinGate } from './components/PinGate';
 import { SoundEditSheet } from './components/SoundEditSheet';
@@ -97,6 +115,8 @@ export const MobileApp: React.FC = () => {
 
   const [sounds, setSounds] = useState<SoundItem[]>([]);
   const [videoClips, setVideoClips] = useState<VideoClipItem[]>([]);
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
+  const [activeQueue, setActiveQueue] = useState<PlaylistQueueState | null>(null);
   const [activeSoundIds, setActiveSoundIds] = useState<string[]>([]);
   const [pausedSoundIds, setPausedSoundIds] = useState<string[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, number>>({});
@@ -130,8 +150,24 @@ export const MobileApp: React.FC = () => {
   const [nameError, setNameError] = useState<string | null>(null);
 
   // Mobile View State
-  const [tab, setTab] = useState<'all' | 'favorites' | 'clips' | 'youtube' | 'videos'>('all');
+  const [tab, setTab] = useState<'all' | 'favorites' | 'clips' | 'youtube' | 'videos' | 'playlists'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [isCreatingPlaylist, setIsCreatingPlaylist] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [isRenamingPlaylist, setIsRenamingPlaylist] = useState(false);
+  const [renamePlaylistValue, setRenamePlaylistValue] = useState('');
+  const [playlistPickerMode, setPlaylistPickerMode] = useState<null | 'library' | 'youtube'>(null);
+  const [plLibraryQuery, setPlLibraryQuery] = useState('');
+  const [plYtQuery, setPlYtQuery] = useState('');
+  const [plYtResults, setPlYtResults] = useState<YouTubeSearchResult[]>([]);
+  const [plYtSearching, setPlYtSearching] = useState(false);
+  const [plYtAddingId, setPlYtAddingId] = useState<string | null>(null);
+  const [pendingPlDelete, setPendingPlDelete] = useState<
+    | { kind: 'playlist'; playlist: PlaylistItem }
+    | { kind: 'track'; playlist: PlaylistItem; track: PlaylistTrack }
+    | null
+  >(null);
   const [showNotifications, setShowNotifications] = useState(false);
   const [activityFeed, setActivityFeed] = useState<RemoteActivityEvent[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -255,6 +291,8 @@ export const MobileApp: React.FC = () => {
   const applySnapshot = (snap: RemoteStateSnapshot) => {
     if (Array.isArray(snap.sounds)) setSounds(snap.sounds);
     if (Array.isArray(snap.videoClips)) setVideoClips(snap.videoClips);
+    if (Array.isArray(snap.playlists)) setPlaylists(snap.playlists);
+    if ('activeQueue' in snap) setActiveQueue(snap.activeQueue || null);
     if (Array.isArray(snap.activeSoundIds)) setActiveSoundIds(snap.activeSoundIds);
     if (Array.isArray(snap.pausedSoundIds)) setPausedSoundIds(snap.pausedSoundIds);
     if (snap.progressMap) setProgressMap(snap.progressMap);
@@ -293,6 +331,10 @@ export const MobileApp: React.FC = () => {
         setVideoClips(clips);
         setIsTriggeringVideoClip(false);
       },
+      onPlaylists: (nextLists) => {
+        if (Array.isArray(nextLists)) setPlaylists(nextLists);
+      },
+      onQueue: (q) => setActiveQueue(q || null),
       onActive: setActiveSoundIds,
       onPaused: setPausedSoundIds,
       onProgress: setProgressMap,
@@ -515,8 +557,37 @@ export const MobileApp: React.FC = () => {
   const nowPlayingSound = useMemo(() => {
     if (activeSoundIds.length === 0) return null;
     const latestId = activeSoundIds[activeSoundIds.length - 1];
-    return sounds.find((s) => s.id === latestId) || null;
-  }, [activeSoundIds, sounds]);
+    const fromSounds = sounds.find((s) => s.id === latestId);
+    if (fromSounds) return fromSounds;
+    for (const pl of playlists) {
+      const tr = (pl.tracks || []).find((t) => t.id === latestId);
+      if (tr) {
+        return {
+          id: tr.id,
+          title: tr.title,
+          author: tr.author,
+          audioPath: tr.audioPath,
+          thumbnail: tr.thumbnail,
+          duration: tr.duration,
+          hotkey: '',
+          volume: tr.volume ?? 100,
+          reproductionMode: 'restart',
+          reproductionOptions: {
+            stopOtherSounds: false,
+            muteOtherSounds: false,
+            muteVoice: false,
+            loop: false,
+          },
+          playCount: 0,
+          isFavorite: false,
+          category: 'playlist',
+          source: 'youtube',
+          dateAdded: tr.dateAdded || 0,
+        } as SoundItem;
+      }
+    }
+    return null;
+  }, [activeSoundIds, sounds, playlists]);
 
   const clipCount = useMemo(() => sounds.filter(isAudioClipSound).length, [sounds]);
   const favoriteCount = useMemo(() => sounds.filter((s) => !!s.isFavorite).length, [sounds]);
@@ -941,6 +1012,7 @@ export const MobileApp: React.FC = () => {
                 { id: 'favorites', label: favoriteCount > 0 ? `Favorites (${favoriteCount})` : 'Favorites' },
                 { id: 'clips', label: clipCount > 0 ? `Clips (${clipCount})` : 'Clips' },
                 { id: 'youtube', label: 'YouTube' },
+                { id: 'playlists', label: playlists.length > 0 ? `Playlists (${playlists.length})` : 'Playlists' },
                 ...(permissions.canVideoClip
                   ? [{ id: 'videos', label: `Video (${videoClips.length})` }]
                   : []),
@@ -1046,7 +1118,732 @@ export const MobileApp: React.FC = () => {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-3xl mx-auto pl-[max(1rem,calc(env(safe-area-inset-left)+0.75rem))] pr-[max(1rem,calc(env(safe-area-inset-right)+0.75rem))] py-3">
-        {tab === 'videos' ? (
+        {tab === 'playlists' ? (
+          (() => {
+            const selectedPl = selectedPlaylistId
+              ? playlists.find((p) => p.id === selectedPlaylistId) || null
+              : null;
+
+            if (selectedPl) {
+              const tracks = Array.isArray(selectedPl.tracks) ? selectedPl.tracks : [];
+              const isPlActive = activeQueue?.playlistId === selectedPl.id;
+              const plVol = selectedPl.volume ?? 100;
+              const crossfade = selectedPl.crossfadeSeconds ?? 1.5;
+
+              const savePlPatch = (
+                patch: Partial<Pick<PlaylistItem, 'name' | 'tracks' | 'volume' | 'crossfadeSeconds'>>
+              ) => {
+                setPlaylists((prev) =>
+                  prev.map((p) => (p.id === selectedPl.id ? { ...p, ...patch, updatedAt: Date.now() } : p))
+                );
+                updatePlaylist(token, selectedPl.id, patch).catch((e) =>
+                  handleApiError(e, 'Failed to update playlist')
+                );
+              };
+
+              const handleMoveTrack = (idx: number, delta: -1 | 1) => {
+                const nextIdx = idx + delta;
+                if (nextIdx < 0 || nextIdx >= tracks.length) return;
+                const copy = [...tracks];
+                const [item] = copy.splice(idx, 1);
+                copy.splice(nextIdx, 0, item);
+                savePlPatch({ tracks: copy });
+              };
+
+              const handleRemoveTrack = (trackId: string) => {
+                savePlPatch({ tracks: tracks.filter((t) => t.id !== trackId) });
+              };
+
+              const handleToggleLibrarySound = (sound: SoundItem) => {
+                const exists = tracks.some(
+                  (t) => t.audioPath && sound.audioPath && t.audioPath === sound.audioPath
+                );
+                if (exists) {
+                  savePlPatch({ tracks: tracks.filter((t) => t.audioPath !== sound.audioPath) });
+                  return;
+                }
+                const copied: PlaylistTrack = {
+                  id: `plt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                  title: sound.title,
+                  author: sound.author,
+                  audioPath: sound.audioPath,
+                  thumbnail: sound.thumbnail,
+                  duration: sound.duration || 0,
+                  volume: sound.volume ?? 100,
+                  dateAdded: Date.now(),
+                };
+                savePlPatch({ tracks: [...tracks, copied] });
+              };
+
+              const handleSearchPlYt = async (e: React.FormEvent) => {
+                e.preventDefault();
+                if (!plYtQuery.trim() || plYtSearching) return;
+                setPlYtSearching(true);
+                try {
+                  const res = await searchYouTube(token, plYtQuery.trim());
+                  setPlYtResults(res);
+                } catch (err) {
+                  handleApiError(err, 'YouTube search failed');
+                } finally {
+                  setPlYtSearching(false);
+                }
+              };
+
+              const filteredLibSounds = plLibraryQuery.trim()
+                ? sounds.filter((s) =>
+                    (s.title || '').toLowerCase().includes(plLibraryQuery.trim().toLowerCase())
+                  )
+                : sounds;
+
+              return (
+                <div className="space-y-3 pb-4">
+                  {/* Detail Header */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlaylistId(null);
+                          setIsRenamingPlaylist(false);
+                          setPlaylistPickerMode(null);
+                        }}
+                        className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.1] text-slate-200 flex items-center justify-center shrink-0 active:scale-95 cursor-pointer"
+                        aria-label="Back to playlists"
+                      >
+                        <ArrowLeft size={16} />
+                      </button>
+
+                      {isRenamingPlaylist ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (renamePlaylistValue.trim()) {
+                              savePlPatch({ name: renamePlaylistValue.trim().slice(0, 64) });
+                            }
+                            setIsRenamingPlaylist(false);
+                          }}
+                          className="flex items-center gap-1.5 min-w-0 flex-1"
+                        >
+                          <input
+                            autoFocus
+                            type="text"
+                            value={renamePlaylistValue}
+                            onChange={(e) => setRenamePlaylistValue(e.target.value)}
+                            onBlur={() => setIsRenamingPlaylist(false)}
+                            className="h-9 px-3 rounded-xl bg-white/[0.08] border border-sky-400/60 text-[13px] font-bold text-white w-full focus:outline-none"
+                          />
+                        </form>
+                      ) : (
+                        <div className="min-w-0 flex items-center gap-1.5">
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-bold text-white truncate">{selectedPl.name}</p>
+                            <p className="text-[11px] text-slate-400 tabular-nums">
+                              {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+                            </p>
+                          </div>
+                          {permissions.canEditSounds && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamePlaylistValue(selectedPl.name);
+                                setIsRenamingPlaylist(true);
+                              }}
+                              className="w-7 h-7 rounded-lg bg-white/[0.05] text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                              aria-label="Rename playlist"
+                            >
+                              <Pencil size={12} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isPlActive && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            sendQueueAction(token, 'clear').catch((e) => handleApiError(e, 'Stop failed'))
+                          }
+                          className="h-9 px-2.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Square size={11} fill="currentColor" />
+                          <span>Stop</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={tracks.length === 0}
+                        onClick={() =>
+                          playPlaylist(token, selectedPl.id, { shuffle: true }).catch((e) =>
+                            handleApiError(e, 'Shuffle failed')
+                          )
+                        }
+                        className={`w-9 h-9 rounded-xl border flex items-center justify-center disabled:opacity-40 cursor-pointer ${
+                          isPlActive && activeQueue?.isShuffle
+                            ? 'bg-sky-500/25 border-sky-400/55 text-sky-300'
+                            : 'bg-white/[0.06] border-white/[0.1] text-slate-200'
+                        }`}
+                        aria-label="Shuffle playlist"
+                      >
+                        <Shuffle size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={tracks.length === 0}
+                        onClick={() =>
+                          playPlaylist(token, selectedPl.id, { shuffle: false, startIndex: 0 }).catch((e) =>
+                            handleApiError(e, 'Play failed')
+                          )
+                        }
+                        style={{ backgroundColor: 'var(--accent)' }}
+                        className="w-9 h-9 rounded-xl text-slate-950 flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                        aria-label="Play playlist"
+                      >
+                        <Play size={14} fill="currentColor" className="ml-0.5" />
+                      </button>
+                      {permissions.canDeleteSounds && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingPlDelete({ kind: 'playlist', playlist: selectedPl })}
+                          className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 flex items-center justify-center cursor-pointer"
+                          aria-label="Delete playlist"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Playlist Settings & Add Buttons */}
+                  {permissions.canEditSounds && (
+                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] space-y-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <Volume2 size={14} className="text-slate-400 shrink-0" />
+                        <span className="text-[11px] text-slate-400 shrink-0">Vol</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={200}
+                          step={5}
+                          value={plVol}
+                          onChange={(e) => savePlPatch({ volume: Number(e.target.value) })}
+                          className="flex-1 accent-sky-400 h-1.5"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => savePlPatch({ volume: 100 })}
+                          className="text-[11px] font-mono-tabular text-slate-300 w-10 text-right cursor-pointer"
+                        >
+                          {plVol}%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = crossfade === 0 ? 1.5 : crossfade <= 1.5 ? 3 : 0;
+                            savePlPatch({ crossfadeSeconds: next });
+                          }}
+                          className="px-2 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[10.5px] font-medium text-slate-200 shrink-0 cursor-pointer"
+                        >
+                          Fade {crossfade === 0 ? 'Off' : `${crossfade}s`}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {permissions.canAddSounds && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPlaylistPickerMode((m) => (m === 'youtube' ? null : 'youtube'))
+                            }
+                            className={`flex-1 h-8 rounded-xl border text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                              playlistPickerMode === 'youtube'
+                                ? 'bg-sky-500/25 border-sky-400/50 text-sky-200'
+                                : 'bg-white/[0.06] border-white/[0.1] text-slate-200'
+                            }`}
+                          >
+                            <Plus size={13} />
+                            <span>Add from YouTube</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPlaylistPickerMode((m) => (m === 'library' ? null : 'library'))
+                          }
+                          className={`flex-1 h-8 rounded-xl border text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                            playlistPickerMode === 'library'
+                              ? 'bg-sky-500/25 border-sky-400/50 text-sky-200'
+                              : 'bg-white/[0.06] border-white/[0.1] text-slate-200'
+                          }`}
+                        >
+                          <Plus size={13} />
+                          <span>Copy from Sounds</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Inline YouTube Add Panel */}
+                  {playlistPickerMode === 'youtube' && (
+                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-sky-400/30 space-y-2.5">
+                      <form onSubmit={handleSearchPlYt} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={plYtQuery}
+                          onChange={(e) => setPlYtQuery(e.target.value)}
+                          placeholder="Search YouTube song..."
+                          className="flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border border-white/[0.1] text-[12px] text-white placeholder-slate-500 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={plYtSearching || !plYtQuery.trim()}
+                          style={{ backgroundColor: 'var(--accent)' }}
+                          className="h-9 px-3.5 rounded-xl text-slate-950 text-[12px] font-bold disabled:opacity-50 cursor-pointer flex items-center gap-1"
+                        >
+                          {plYtSearching ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
+                          <span>Find</span>
+                        </button>
+                      </form>
+                      {plYtResults.length > 0 && (
+                        <div className="max-h-60 overflow-y-auto space-y-1.5">
+                          {plYtResults.map((item) => {
+                            const isAdding = plYtAddingId === item.id;
+                            return (
+                              <div
+                                key={item.id}
+                                className="p-2 rounded-xl bg-white/[0.04] border border-white/[0.06] flex items-center justify-between gap-2"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {item.thumbnail && (
+                                    <img
+                                      src={item.thumbnail}
+                                      alt=""
+                                      className="w-9 h-9 rounded-lg object-cover shrink-0"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="text-[12px] font-medium text-white truncate">{item.title}</p>
+                                    <p className="text-[10.5px] text-slate-400 truncate">
+                                      {item.channel} {item.duration ? `· ${item.duration}` : ''}
+                                    </p>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={!!plYtAddingId}
+                                  onClick={async () => {
+                                    setPlYtAddingId(item.id);
+                                    try {
+                                      await addYouTubeTrackToPlaylist(token, selectedPl.id, {
+                                        url: item.url,
+                                        title: item.title,
+                                        thumbnail: item.thumbnail,
+                                        durationSec: item.durationSec,
+                                      });
+                                      showToast(`Added ${item.title}`, 'success');
+                                    } catch (err) {
+                                      handleApiError(err, 'Download failed');
+                                    } finally {
+                                      setPlYtAddingId(null);
+                                    }
+                                  }}
+                                  style={{ backgroundColor: 'var(--accent)' }}
+                                  className="h-8 px-3 rounded-lg text-slate-950 text-[11px] font-bold shrink-0 disabled:opacity-50 cursor-pointer flex items-center gap-1"
+                                >
+                                  {isAdding ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
+                                  <span>{isAdding ? 'Adding' : 'Add'}</span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Inline Library Picker Panel */}
+                  {playlistPickerMode === 'library' && (
+                    <div className="p-3 rounded-2xl bg-white/[0.04] border border-sky-400/30 space-y-2.5">
+                      <input
+                        type="text"
+                        value={plLibraryQuery}
+                        onChange={(e) => setPlLibraryQuery(e.target.value)}
+                        placeholder="Filter your Sounds library..."
+                        className="w-full h-9 px-3 rounded-xl bg-white/[0.06] border border-white/[0.1] text-[12px] text-white placeholder-slate-500 focus:outline-none"
+                      />
+                      <div className="max-h-60 overflow-y-auto space-y-1.5">
+                        {filteredLibSounds.slice(0, 60).map((s) => {
+                          const inList = tracks.some(
+                            (t) => t.audioPath && s.audioPath && t.audioPath === s.audioPath
+                          );
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => handleToggleLibrarySound(s)}
+                              className={`w-full p-2 rounded-xl border flex items-center justify-between gap-2 text-left cursor-pointer ${
+                                inList
+                                  ? 'bg-sky-500/15 border-sky-400/40'
+                                  : 'bg-white/[0.03] border-white/[0.06]'
+                              }`}
+                            >
+                              <span className="text-[12px] font-medium text-white truncate">{s.title}</span>
+                              <span
+                                className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                                  inList ? 'bg-sky-400 text-slate-950' : 'bg-white/[0.08] text-slate-300'
+                                }`}
+                              >
+                                {inList ? <Check size={12} strokeWidth={3} /> : <Plus size={12} />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Track List */}
+                  {tracks.length === 0 ? (
+                    <div className="py-10 text-center text-slate-400 text-[12px]">
+                      No songs in this playlist yet. Tap Add from YouTube or Copy from Sounds above.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {tracks.map((tr, idx) => {
+                        const isPlaying = activeSoundIds.includes(tr.id);
+                        return (
+                          <div
+                            key={`${tr.id}_${idx}`}
+                            onClick={() => {
+                              navigator.vibrate?.(12);
+                              playPlaylist(token, selectedPl.id, { shuffle: false, startIndex: idx }).catch(
+                                (e) => handleApiError(e, 'Play track failed')
+                              );
+                            }}
+                            className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2.5 cursor-pointer ${
+                              isPlaying
+                                ? 'bg-sky-500/15 border-sky-400/40'
+                                : 'bg-white/[0.035] border-white/[0.07]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-10 h-10 rounded-xl overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                                {tr.thumbnail ? (
+                                  <img src={tr.thumbnail} alt="" className="w-full h-full object-cover" />
+                                ) : (
+                                  <Music size={14} className="text-slate-400" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className={`text-[12.5px] font-semibold truncate ${isPlaying ? 'text-sky-300' : 'text-white'}`}>
+                                  {tr.title}
+                                </p>
+                                <p className="text-[10.5px] text-slate-400 truncate tabular-nums">
+                                  {tr.author || 'Track'} · {formatDuration(tr.duration)}
+                                </p>
+                              </div>
+                            </div>
+
+                            {permissions.canEditSounds && (
+                              <div
+                                className="flex items-center gap-1 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveTrack(idx, -1)}
+                                  className="w-7 h-7 rounded-lg bg-white/[0.06] text-slate-300 flex items-center justify-center disabled:opacity-25 cursor-pointer"
+                                  aria-label="Move up"
+                                >
+                                  <ChevronUp size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === tracks.length - 1}
+                                  onClick={() => handleMoveTrack(idx, 1)}
+                                  className="w-7 h-7 rounded-lg bg-white/[0.06] text-slate-300 flex items-center justify-center disabled:opacity-25 cursor-pointer"
+                                  aria-label="Move down"
+                                >
+                                  <ChevronDown size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingPlDelete({ kind: 'track', playlist: selectedPl, track: tr })
+                                  }
+                                  className="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-300 flex items-center justify-center cursor-pointer"
+                                  aria-label="Remove track"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {pendingPlDelete && (
+                    <div
+                      onClick={() => setPendingPlDelete(null)}
+                      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-xs rounded-2xl bg-[#101218] border border-white/[0.12] p-4 space-y-3.5 shadow-2xl"
+                      >
+                        <div className="space-y-1">
+                          <h3 className="text-[14px] font-bold text-white">
+                            {pendingPlDelete.kind === 'playlist' ? 'Delete playlist?' : 'Remove song?'}
+                          </h3>
+                          <p className="text-[12px] text-slate-400 leading-relaxed">
+                            {pendingPlDelete.kind === 'playlist'
+                              ? `Delete "${pendingPlDelete.playlist.name}"?`
+                              : `Remove "${pendingPlDelete.track.title}" from "${pendingPlDelete.playlist.name}"?`}
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPendingPlDelete(null)}
+                            className="h-9 px-3.5 rounded-xl bg-white/[0.07] text-slate-200 text-[12px] font-medium cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (pendingPlDelete.kind === 'playlist') {
+                                const idToDelete = pendingPlDelete.playlist.id;
+                                setSelectedPlaylistId(null);
+                                deletePlaylist(token, idToDelete).catch((e) =>
+                                  handleApiError(e, 'Delete playlist failed')
+                                );
+                              } else {
+                                handleRemoveTrack(pendingPlDelete.track.id);
+                              }
+                              setPendingPlDelete(null);
+                            }}
+                            className="h-9 px-4 rounded-xl bg-rose-500 text-white text-[12px] font-semibold cursor-pointer"
+                          >
+                            {pendingPlDelete.kind === 'playlist' ? 'Delete' : 'Remove'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            // Playlists Grid / List View + Cross-Playlist Song Search
+            const q = searchQuery.trim().toLowerCase();
+            const matchedPlaylists = playlists.filter(
+              (p) => !q || p.name.toLowerCase().includes(q)
+            );
+            const matchedSongs: Array<{ pl: PlaylistItem; track: PlaylistTrack; idx: number }> = [];
+            if (q) {
+              for (const pl of playlists) {
+                (pl.tracks || []).forEach((track, idx) => {
+                  if (
+                    (track.title || '').toLowerCase().includes(q) ||
+                    (track.author || '').toLowerCase().includes(q)
+                  ) {
+                    matchedSongs.push({ pl, track, idx });
+                  }
+                });
+              }
+            }
+
+            return (
+              <div className="space-y-3">
+                {permissions.canEditSounds && (
+                  <div className="flex items-center justify-between gap-2">
+                    {isCreatingPlaylist ? (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!newPlaylistName.trim()) return;
+                          try {
+                            const res = await createPlaylist(token, newPlaylistName.trim());
+                            setNewPlaylistName('');
+                            setIsCreatingPlaylist(false);
+                            if (res?.playlist?.id) setSelectedPlaylistId(res.playlist.id);
+                          } catch (err) {
+                            handleApiError(err, 'Failed to create playlist');
+                          }
+                        }}
+                        className="flex items-center gap-2 w-full"
+                      >
+                        <input
+                          autoFocus
+                          type="text"
+                          value={newPlaylistName}
+                          onChange={(e) => setNewPlaylistName(e.target.value)}
+                          placeholder="New playlist name..."
+                          className="flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border border-sky-400/50 text-[12.5px] text-white placeholder-slate-500 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          style={{ backgroundColor: 'var(--accent)' }}
+                          className="h-9 px-3.5 rounded-xl text-slate-950 text-[12px] font-bold cursor-pointer"
+                        >
+                          Create
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCreatingPlaylist(false);
+                            setNewPlaylistName('');
+                          }}
+                          className="w-9 h-9 rounded-xl bg-white/[0.06] text-slate-300 flex items-center justify-center cursor-pointer"
+                        >
+                          <X size={14} />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <span className="text-[12px] font-semibold text-slate-400">
+                          Tap a playlist to view or edit
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsCreatingPlaylist(true)}
+                          style={{ backgroundColor: 'var(--accent)' }}
+                          className="h-8 px-3 rounded-xl text-slate-950 text-[11.5px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus size={13} />
+                          <span>New Playlist</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {matchedPlaylists.length === 0 && matchedSongs.length === 0 ? (
+                    <div className="col-span-full py-12 text-center space-y-2">
+                      <div className="w-11 h-11 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mx-auto text-slate-400">
+                        <ListMusic size={20} />
+                      </div>
+                      <p className="text-[13.5px] font-semibold text-slate-300">
+                        {q ? 'No matching playlists or songs' : 'No playlists yet'}
+                      </p>
+                      <p className="text-[11.5px] text-slate-500">
+                        {q ? 'Try a different search.' : 'Tap New Playlist above to create one.'}
+                      </p>
+                    </div>
+                  ) : (
+                    matchedPlaylists.map((pl) => {
+                      const plTracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+                      const trackCount = plTracks.length || (pl.soundIds?.length || 0);
+                      const firstThumb =
+                        pl.coverImage ||
+                        plTracks.find((t) => t.thumbnail)?.thumbnail ||
+                        sounds.find((s) => (pl.soundIds || []).includes(s.id) && s.thumbnail)?.thumbnail;
+                      return (
+                        <div
+                          key={pl.id}
+                          onClick={() => setSelectedPlaylistId(pl.id)}
+                          className="p-3 rounded-2xl bg-white/[0.04] active:bg-white/[0.08] border border-white/[0.08] flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-12 h-12 rounded-xl overflow-hidden bg-white/[0.05] border border-white/[0.08] shrink-0 flex items-center justify-center">
+                              {firstThumb ? (
+                                <img src={firstThumb} alt="" className="w-full h-full object-cover" />
+                              ) : (
+                                <ListMusic size={18} className="text-slate-400" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-[13px] font-semibold text-white truncate">{pl.name}</p>
+                              <p className="text-[11px] text-slate-400 tabular-nums">
+                                {trackCount} {trackCount === 1 ? 'track' : 'tracks'}
+                              </p>
+                            </div>
+                          </div>
+                          <div
+                            className="flex items-center gap-1.5 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              disabled={trackCount === 0}
+                              onClick={() => {
+                                navigator.vibrate?.(15);
+                                playPlaylist(token, pl.id, { shuffle: true }).catch((e) =>
+                                  handleApiError(e, 'Failed to shuffle playlist')
+                                );
+                              }}
+                              className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.1] text-slate-200 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+                              title="Shuffle playlist"
+                            >
+                              <Shuffle size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={trackCount === 0}
+                              onClick={() => {
+                                navigator.vibrate?.(15);
+                                playPlaylist(token, pl.id, { shuffle: false }).catch((e) =>
+                                  handleApiError(e, 'Failed to play playlist')
+                                );
+                              }}
+                              style={{ backgroundColor: 'var(--accent)' }}
+                              className="w-9 h-9 rounded-xl text-slate-950 flex items-center justify-center active:scale-95 disabled:opacity-40 cursor-pointer"
+                              title="Play playlist"
+                            >
+                              <Play size={14} fill="currentColor" className="ml-0.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Matching Songs Across Playlists */}
+                {matchedSongs.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
+                      Songs · {matchedSongs.length}
+                    </p>
+                    {matchedSongs.map(({ pl, track, idx }) => (
+                      <div
+                        key={`${pl.id}_${track.id}_${idx}`}
+                        onClick={() => {
+                          navigator.vibrate?.(12);
+                          playPlaylist(token, pl.id, { shuffle: false, startIndex: idx }).catch((e) =>
+                            handleApiError(e, 'Play song failed')
+                          );
+                        }}
+                        className="p-2.5 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[12.5px] font-semibold text-white truncate">{track.title}</p>
+                          <p className="text-[10.5px] text-slate-400 truncate">{track.author || 'Track'}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedPlaylistId(pl.id);
+                          }}
+                          className="px-2 py-1 rounded-full bg-white/[0.07] border border-white/[0.1] text-[10.5px] font-medium text-sky-300 shrink-0 max-w-[130px] truncate cursor-pointer"
+                        >
+                          {pl.name}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()
+        ) : tab === 'videos' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {filteredClips.length === 0 ? (
               <div className="col-span-full py-12 text-center space-y-3">
@@ -1448,65 +2245,122 @@ export const MobileApp: React.FC = () => {
           )}
 
           {/* Slim Now Playing Strip (Only visible while playing) OR Cooldown Strip */}
-          {(nowPlayingSound || isCooldownShowing) && (
-            <div className="flex items-center justify-between gap-2 px-2.5 h-8 rounded-xl bg-white/[0.05] border border-white/[0.08]">
-              {nowPlayingSound ? (
-                <>
-                  <div className="flex items-center gap-2 min-w-0">
-                    {(() => {
-                      const actor = activePlaybacks.find((p) => p.soundId === nowPlayingSound.id);
-                      return actor ? (
-                        <span
-                          style={{ backgroundColor: actor.color }}
-                          title={actor.actorName}
-                          className="w-5 h-5 rounded-full text-[9px] font-black text-slate-950 flex items-center justify-center shrink-0"
-                        >
-                          {actor.initials}
+          {(nowPlayingSound || activeQueue || isCooldownShowing) && (
+            <div className="flex flex-col gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.08]">
+              {(nowPlayingSound || isCooldownShowing) && (
+                <div className="flex items-center justify-between gap-2 min-h-[24px]">
+                  {nowPlayingSound ? (
+                    <>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {(() => {
+                          const actor = activePlaybacks.find((p) => p.soundId === nowPlayingSound.id);
+                          return actor ? (
+                            <span
+                              style={{ backgroundColor: actor.color }}
+                              title={actor.actorName}
+                              className="w-5 h-5 rounded-full text-[9px] font-black text-slate-950 flex items-center justify-center shrink-0"
+                            >
+                              {actor.initials}
+                            </span>
+                          ) : (
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: 'var(--accent)' }}
+                            />
+                          );
+                        })()}
+                        <span className="text-[12px] font-semibold text-white truncate">
+                          {nowPlayingSound.title}
                         </span>
-                      ) : (
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: 'var(--accent)' }}
-                        />
-                      );
-                    })()}
-                    <span className="text-[12px] font-semibold text-white truncate">
-                      {nowPlayingSound.title}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {isCooldownShowing && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-mono-tabular font-bold text-amber-200">
-                        {((cooldownUntil - clockMs) / 1000).toFixed(1)}s
-                      </span>
-                    )}
-                    <span className="font-mono-tabular text-[10.5px] text-slate-400">
-                      {formatDuration((nowPlayingSound.duration || 0) * nowPlayingProgress)} / {formatDuration(nowPlayingSound.duration)}
-                    </span>
-                    {permissions.canStopAll && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          togglePauseSound(token, nowPlayingSound.id).catch((e) => handleApiError(e, 'Pause failed'))
-                        }
-                        className="w-6 h-6 rounded-lg bg-white/[0.1] text-white flex items-center justify-center shrink-0 cursor-pointer"
-                        aria-label="Pause or resume"
-                      >
-                        {pausedSoundIds.includes(nowPlayingSound.id) ? (
-                          <Play size={11} fill="currentColor" />
-                        ) : (
-                          <Pause size={11} fill="currentColor" />
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isCooldownShowing && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-mono-tabular font-bold text-amber-200">
+                            {((cooldownUntil - clockMs) / 1000).toFixed(1)}s
+                          </span>
                         )}
-                      </button>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="w-full flex items-center justify-between text-[11px] font-semibold text-amber-200">
-                  <span>Spam Cooldown</span>
-                  <span className="font-mono-tabular">
-                    Wait {((cooldownUntil - clockMs) / 1000).toFixed(1)}s
+                        <span className="font-mono-tabular text-[10.5px] text-slate-400">
+                          {formatDuration((nowPlayingSound.duration || 0) * nowPlayingProgress)} / {formatDuration(nowPlayingSound.duration)}
+                        </span>
+                        {permissions.canStopAll && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              togglePauseSound(token, nowPlayingSound.id).catch((e) => handleApiError(e, 'Pause failed'))
+                            }
+                            className="w-6 h-6 rounded-lg bg-white/[0.1] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                            aria-label="Pause or resume"
+                          >
+                            {pausedSoundIds.includes(nowPlayingSound.id) ? (
+                              <Play size={11} fill="currentColor" />
+                            ) : (
+                              <Pause size={11} fill="currentColor" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="w-full flex items-center justify-between text-[11px] font-semibold text-amber-200">
+                      <span>Spam Cooldown</span>
+                      <span className="font-mono-tabular">
+                        Wait {((cooldownUntil - clockMs) / 1000).toFixed(1)}s
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Active Playlist Queue Controls */}
+              {activeQueue && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                  <span className="text-[10.5px] font-semibold text-slate-400 truncate flex items-center gap-1.5 min-w-0">
+                    <ListMusic size={11} className="text-sky-400 shrink-0" />
+                    <span className="truncate">
+                      {activeQueue.playlistName || playlists.find((p) => p.id === activeQueue.playlistId)?.name || 'Playlist'}
+                    </span>
+                    <span className="font-mono-tabular text-slate-500 shrink-0">
+                      {activeQueue.currentIndex + 1}/{activeQueue.order.length}
+                    </span>
                   </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => sendQueueAction(token, 'shuffle').catch((e) => handleApiError(e, 'Shuffle failed'))}
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                        activeQueue.isShuffle ? 'bg-sky-500/25 text-sky-300' : 'bg-white/[0.06] text-slate-300'
+                      }`}
+                      aria-label="Toggle shuffle"
+                    >
+                      <Shuffle size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendQueueAction(token, 'prev').catch((e) => handleApiError(e, 'Previous failed'))}
+                      className="w-6 h-6 rounded-lg bg-white/[0.06] text-slate-200 flex items-center justify-center cursor-pointer"
+                      aria-label="Previous track"
+                    >
+                      <SkipBack size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendQueueAction(token, 'next').catch((e) => handleApiError(e, 'Next failed'))}
+                      className="w-6 h-6 rounded-lg bg-white/[0.06] text-slate-200 flex items-center justify-center cursor-pointer"
+                      aria-label="Next track"
+                    >
+                      <SkipForward size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendQueueAction(token, 'repeat').catch((e) => handleApiError(e, 'Repeat failed'))}
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                        activeQueue.repeatMode !== 'off' ? 'bg-sky-500/25 text-sky-300' : 'bg-white/[0.06] text-slate-300'
+                      }`}
+                      aria-label="Cycle repeat"
+                    >
+                      {activeQueue.repeatMode === 'one' ? <Repeat1 size={11} /> : <Repeat size={11} />}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

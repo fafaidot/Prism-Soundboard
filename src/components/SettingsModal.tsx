@@ -109,6 +109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const [recordingPanic, setRecordingPanic] = useState(false);
+  const [recordingPlaylistPanic, setRecordingPlaylistPanic] = useState(false);
   const [recordingRepeatLast, setRecordingRepeatLast] = useState(false);
   const [recordingOverlay, setRecordingOverlay] = useState(false);
   const [recordingRecordClip, setRecordingRecordClip] = useState(false);
@@ -293,7 +294,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Hotkey recorder listener
   useEffect(() => {
-    if (!recordingPanic && !recordingRepeatLast && !recordingOverlay && !recordingRecordClip && !recordingVideoClip) return;
+    if (!recordingPanic && !recordingPlaylistPanic && !recordingRepeatLast && !recordingOverlay && !recordingRecordClip && !recordingVideoClip) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
@@ -311,6 +312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           setRecordingPanic(false);
           return;
         } else {
+          setRecordingPlaylistPanic(false);
           setRecordingRepeatLast(false);
           setRecordingOverlay(false);
           setRecordingRecordClip(false);
@@ -347,6 +349,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (recordingPanic) {
           setLocalSettings((prev) => ({ ...prev, panicHotkey: chord }));
           setRecordingPanic(false);
+        } else if (recordingPlaylistPanic) {
+          setLocalSettings((prev) => ({ ...prev, playlistPanicHotkey: chord }));
+          setRecordingPlaylistPanic(false);
         } else if (recordingRepeatLast) {
           setLocalSettings((prev) => ({ ...prev, repeatLastHotkey: chord }));
           setRecordingRepeatLast(false);
@@ -365,7 +370,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [recordingPanic, recordingRepeatLast, recordingOverlay, recordingRecordClip, recordingVideoClip]);
+  }, [recordingPanic, recordingPlaylistPanic, recordingRepeatLast, recordingOverlay, recordingRecordClip, recordingVideoClip]);
 
   if (!isOpen) return null;
 
@@ -460,7 +465,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e: any) {
       setUpdateResult({
         hasUpdate: false,
-        currentVersion: '1.7.13',
+        currentVersion: '1.7.14',
         error: e?.message || 'Failed to check updates.',
       });
     } finally {
@@ -517,7 +522,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <h2 className="text-[14px] font-black tracking-wide text-theme-primary flex items-center gap-1.5">
                   PRISM <span style={{ color: accent }}>SETTINGS</span>
                 </h2>
-                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.13</span>
+                <span className="text-[10px] font-mono font-bold text-theme-muted">v1.7.14</span>
               </div>
             </div>
 
@@ -1640,6 +1645,101 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-[11.5px] text-theme-muted">
                     Instantly terminates all active sound playback and clears queue.
                   </p>
+
+                  {/* Keep Playlist Playing on Panic Toggle */}
+                  <div className="pt-2 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-[12.5px] font-semibold text-theme-primary">
+                        Keep playlist playing on Panic / Stop All
+                      </p>
+                      <p className="text-[11px] text-theme-muted mt-0.5">
+                        Only stops soundboard effects — use the playlist Stop button to stop music.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!!localSettings.keepPlaylistOnPanic}
+                      onClick={() =>
+                        setLocalSettings((prev) => ({
+                          ...prev,
+                          keepPlaylistOnPanic: !prev.keepPlaylistOnPanic,
+                        }))
+                      }
+                      style={
+                        localSettings.keepPlaylistOnPanic
+                          ? { backgroundColor: accent }
+                          : undefined
+                      }
+                      className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                        localSettings.keepPlaylistOnPanic
+                          ? ''
+                          : 'bg-white/[0.12] border border-white/[0.12]'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4.5 h-4.5 rounded-full bg-white shadow transition-transform ${
+                          localSettings.keepPlaylistOnPanic ? 'translate-x-5.5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {/* Stop Playlist Only Hotkey */}
+                  <div className="pt-3 mt-2 border-t border-white/[0.06] space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[12.5px] font-semibold text-theme-primary">
+                          Stop Playlist Hotkey
+                        </p>
+                        <p className="text-[11px] text-theme-muted mt-0.5">
+                          Global hotkey that stops only the active playlist without stopping soundboard effects.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (recordingPlaylistPanic) {
+                              setRecordingPlaylistPanic(false);
+                            } else {
+                              setRecordingPlaylistPanic(true);
+                              setRecordingPanic(false);
+                              setRecordingRepeatLast(false);
+                              setRecordingOverlay(false);
+                              setRecordingRecordClip(false);
+                              setRecordingVideoClip(false);
+                            }
+                          }}
+                          style={
+                            recordingPlaylistPanic
+                              ? { backgroundColor: accent, borderColor: accent }
+                              : undefined
+                          }
+                          className={`px-3.5 py-1.5 rounded-xl text-[12px] font-mono border transition-all cursor-pointer ${
+                            recordingPlaylistPanic
+                              ? 'animate-pulse font-extrabold shadow-md text-black'
+                              : 'bg-white/[0.04] text-theme-primary border-white/[0.1] hover:border-accent/50'
+                          }`}
+                        >
+                          {recordingPlaylistPanic
+                            ? 'Press any key...'
+                            : localSettings.playlistPanicHotkey || 'Not set'}
+                        </button>
+                        {localSettings.playlistPanicHotkey && !recordingPlaylistPanic && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLocalSettings((prev) => ({ ...prev, playlistPanicHotkey: '' }))
+                            }
+                            className="px-2 py-1.5 rounded-xl text-[11px] text-theme-muted hover:text-rose-400 bg-white/[0.03] hover:bg-rose-500/10 border border-white/[0.08] cursor-pointer"
+                            title="Clear hotkey"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Repeat Last Sound Hotkey */}
@@ -2515,7 +2615,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <h4 className="text-[14px] font-bold text-theme-primary flex items-center gap-2">
                           <span>PRISM</span>
-                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.13</span>
+                          <span className="text-[12px] text-accent font-mono font-medium">v1.7.14</span>
                         </h4>
                         <p className="text-[11.5px] text-theme-muted">
                           Direct GitHub releases update channel (fafaidot/Prism-Soundboard)
@@ -2726,7 +2826,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Clean Footer Bar */}
           <footer className="h-16 px-8 border-t border-white/[0.08] flex items-center justify-between frosted-modal-chrome bg-white/[0.025] shrink-0">
             <div className="flex items-center gap-2 text-[11.5px] text-theme-muted">
-              <span>PRISM v1.7.13</span>
+              <span>PRISM v1.7.14</span>
               <span>•</span>
               <button
                 type="button"

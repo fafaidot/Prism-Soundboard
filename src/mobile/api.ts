@@ -1,4 +1,4 @@
-import { SoundItem, VideoClipItem, YouTubeSearchResult, RemoteGuestPermissions, ActivePlaybackEntry, RemoteActivityEvent } from '../types';
+import { SoundItem, VideoClipItem, PlaylistItem, PlaylistQueueState, YouTubeSearchResult, RemoteGuestPermissions, ActivePlaybackEntry, RemoteActivityEvent } from '../types';
 
 export interface RemoteSessionInfo {
   role: 'owner' | 'guest';
@@ -23,6 +23,8 @@ export interface RemoteSettingsSnapshot {
 export interface RemoteStateSnapshot {
   sounds: SoundItem[];
   videoClips: VideoClipItem[];
+  playlists?: PlaylistItem[];
+  activeQueue?: PlaylistQueueState | null;
   activeSoundIds: string[];
   pausedSoundIds: string[];
   progressMap: Record<string, number>;
@@ -200,10 +202,66 @@ export async function deleteVideoClip(token: string, clipId: string): Promise<vo
   await apiFetch(`/api/clips/${encodeURIComponent(clipId)}`, token, { method: 'DELETE' });
 }
 
+export async function playPlaylist(
+  token: string,
+  playlistId: string,
+  opts: { shuffle?: boolean; startIndex?: number } = {}
+): Promise<void> {
+  await apiFetch(`/api/playlists/${encodeURIComponent(playlistId)}/play`, token, {
+    method: 'POST',
+    body: JSON.stringify(opts),
+  });
+}
+
+export async function createPlaylist(token: string, name: string): Promise<{ playlist: PlaylistItem }> {
+  return apiFetch('/api/playlists', token, {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+}
+
+export async function updatePlaylist(
+  token: string,
+  playlistId: string,
+  patch: Partial<Pick<PlaylistItem, 'name' | 'tracks' | 'volume' | 'crossfadeSeconds'>>
+): Promise<{ playlist: PlaylistItem }> {
+  return apiFetch(`/api/playlists/${encodeURIComponent(playlistId)}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deletePlaylist(token: string, playlistId: string): Promise<void> {
+  await apiFetch(`/api/playlists/${encodeURIComponent(playlistId)}`, token, { method: 'DELETE' });
+}
+
+export async function addYouTubeTrackToPlaylist(
+  token: string,
+  playlistId: string,
+  item: { url: string; title?: string; thumbnail?: string; durationSec?: number }
+): Promise<{ playlist: PlaylistItem }> {
+  return apiFetch(`/api/playlists/${encodeURIComponent(playlistId)}/youtube`, token, {
+    method: 'POST',
+    body: JSON.stringify(item),
+  });
+}
+
+export async function sendQueueAction(
+  token: string,
+  action: 'next' | 'prev' | 'shuffle' | 'repeat' | 'clear'
+): Promise<void> {
+  await apiFetch('/api/playlists/queue/action', token, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  });
+}
+
 export interface StreamCallbacks {
   onState: (snapshot: RemoteStateSnapshot) => void;
   onSounds: (sounds: SoundItem[]) => void;
   onClips: (clips: VideoClipItem[]) => void;
+  onPlaylists?: (playlists: PlaylistItem[]) => void;
+  onQueue?: (queue: PlaylistQueueState | null) => void;
   onActive: (activeIds: string[]) => void;
   onPaused: (pausedIds: string[]) => void;
   onProgress: (progressMap: Record<string, number>) => void;
@@ -238,6 +296,8 @@ export function connectRemoteEvents(token: string, cb: StreamCallbacks): () => v
   });
   bind<SoundItem[]>('sounds', cb.onSounds);
   bind<VideoClipItem[]>('clips', cb.onClips);
+  bind<PlaylistItem[]>('playlists', (d) => cb.onPlaylists?.(d));
+  bind<PlaylistQueueState | null>('queue', (d) => cb.onQueue?.(d));
   bind<string[]>('active', cb.onActive);
   bind<string[]>('paused', cb.onPaused);
   bind<Record<string, number>>('progress', cb.onProgress);

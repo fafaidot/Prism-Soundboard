@@ -1019,17 +1019,98 @@ class AudioEngine {
     } catch (e) {}
   }
 
-  public stopAll() {
+  private onNaturalEndListeners: Set<(soundId: string) => void> = new Set();
+
+  public onNaturalTrackEnd(listener: (soundId: string) => void): () => void {
+    this.onNaturalEndListeners.add(listener);
+    return () => {
+      this.onNaturalEndListeners.delete(listener);
+    };
+  }
+
+  private emitNaturalTrackEnd(soundId: string) {
+    this.onNaturalEndListeners.forEach((fn) => {
+      try {
+        fn(soundId);
+      } catch (e) {}
+    });
+  }
+
+  private fadingOutPlaybacks: Set<{ playback: ActivePlayback; timer: ReturnType<typeof setTimeout> }> = new Set();
+
+  public fadeOutAll(durationMs = 1500) {
+    if (durationMs <= 50) {
+      this.stopAll();
+      return;
+    }
+    const ctx = this.getAudioContext();
+    const now = ctx ? ctx.currentTime : 0;
+    const durSec = durationMs / 1000;
+    const snapshot: ActivePlayback[] = [];
     this.activePlaybacks.forEach((playbacks) => {
       playbacks.forEach((p) => {
-        this.disposePlayback(p);
+        snapshot.push(p);
+        try {
+          if (ctx && p.soundGainNode) {
+            p.soundGainNode.gain.cancelScheduledValues(now);
+            p.soundGainNode.gain.setValueAtTime(p.soundGainNode.gain.value, now);
+            p.soundGainNode.gain.linearRampToValueAtTime(0.0001, now + durSec);
+          }
+        } catch (e) {}
       });
     });
     this.activePlaybacks.clear();
+    this.notify();
+    snapshot.forEach((p) => {
+      const entry = {
+        playback: p,
+        timer: setTimeout(() => {
+          this.fadingOutPlaybacks.delete(entry);
+          try {
+            this.disposePlayback(p);
+          } catch (e) {}
+        }, durationMs + 40),
+      };
+      this.fadingOutPlaybacks.add(entry);
+    });
+  }
 
-    // Also stop any other audio elements across the document
+  public stopAll(preserveIds?: Set<string>) {
+    this.fadingOutPlaybacks.forEach((entry) => {
+      clearTimeout(entry.timer);
+      try {
+        this.disposePlayback(entry.playback);
+      } catch (e) {}
+    });
+    this.fadingOutPlaybacks.clear();
+
+    const preservedAudioEls = new Set<HTMLAudioElement>();
+    if (preserveIds && preserveIds.size > 0) {
+      for (const [soundId, playbacks] of Array.from(this.activePlaybacks.entries())) {
+        if (preserveIds.has(soundId)) {
+          playbacks.forEach((p) => {
+            if (p.audioEl) preservedAudioEls.add(p.audioEl);
+          });
+          continue;
+        }
+        playbacks.forEach((p) => {
+          this.disposePlayback(p);
+        });
+        this.activePlaybacks.delete(soundId);
+      }
+    } else {
+      this.activePlaybacks.forEach((playbacks) => {
+        playbacks.forEach((p) => {
+          this.disposePlayback(p);
+        });
+      });
+      this.activePlaybacks.clear();
+    }
+
+    // Also stop any other audio elements across the document (except preserved ones)
     try {
       document.querySelectorAll('audio').forEach((el) => {
+        if (preservedAudioEls.has(el)) return;
         try {
           el.pause();
           el.currentTime = 0;
@@ -1368,13 +1449,21 @@ class AudioEngine {
     audioEl.addEventListener('pause', handleStateChange);
 
     const onEnded = () => {
+      const wasActive = (this.activePlaybacks.get(sound.id) || []).some((p) => p.audioEl === audioEl);
       this.removePlayback(sound.id, audioEl);
       handleStateChange();
       this.notify();
+      if (wasActive && !options.loop) {
+        this.emitNaturalTrackEnd(sound.id);
+      }
     };
 
     audioEl.addEventListener('ended', onEnded);
-    audioEl.addEventListener('error', onEnded);
+    audioEl.addEventListener('error', () => {
+      this.removePlayback(sound.id, audioEl);
+      handleStateChange();
+      this.notify();
+    });
 
     const playback: ActivePlayback = {
       soundId: sound.id,

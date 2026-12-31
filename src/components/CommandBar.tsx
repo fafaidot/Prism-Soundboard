@@ -11,6 +11,7 @@ import {
   Video,
   Settings,
   AudioWaveform,
+  ListMusic,
 } from 'lucide-react';
 
 export type SortOption = 'newest' | 'oldest' | 'alphabetical' | 'most_played' | 'duration';
@@ -52,9 +53,10 @@ interface CommandBarProps {
   onStartRecord?: () => void;
   onChangeRecordDuration?: (duration: number) => void;
   onChangeRecordSource?: (source: 'all' | 'screen' | 'mic') => void;
-  activeView?: 'sounds' | 'clips';
-  onChangeView?: (view: 'sounds' | 'clips') => void;
+  activeView?: 'sounds' | 'clips' | 'playlists';
+  onChangeView?: (view: 'sounds' | 'clips' | 'playlists') => void;
   clipsCount?: number;
+  playlistsCount?: number;
 }
 
 export const CommandBar: React.FC<CommandBarProps> = ({
@@ -76,10 +78,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   activeView = 'sounds',
   onChangeView,
   clipsCount = 0,
+  playlistsCount = 0,
 }) => {
   const [showDurationMenu, setShowDurationMenu] = useState(false);
   const durationMenuRef = useRef<HTMLDivElement | null>(null);
+  const isSoundsTab = activeView === 'sounds';
   const isVideoTab = activeView === 'clips';
+  const isPlaylistsTab = activeView === 'playlists';
 
   useEffect(() => {
     if (!showDurationMenu) return;
@@ -111,13 +116,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           <button
             type="button"
             role="tab"
-            aria-selected={!isVideoTab}
+            aria-selected={isSoundsTab}
             onClick={() => onChangeView && onChangeView('sounds')}
             className="group relative h-full px-3 flex items-center gap-2.5 transition-colors duration-200"
           >
             <span
               className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                !isVideoTab
+                isSoundsTab
                   ? 'bg-white border-white text-[#060608]'
                   : 'bg-[#16161b] border-white/[0.09] text-zinc-400 group-hover:bg-[#1e1e24] group-hover:text-zinc-200'
               }`}
@@ -126,7 +131,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             </span>
             <span
               className={`text-[13px] transition-colors duration-200 ${
-                !isVideoTab
+                isSoundsTab
                   ? 'text-white font-semibold'
                   : 'text-zinc-400 group-hover:text-zinc-200 font-medium'
               }`}
@@ -136,7 +141,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             {totalSounds > 0 && (
               <span
                 className={`text-[10.5px] font-mono tabular-nums transition-colors duration-200 ${
-                  !isVideoTab ? 'text-zinc-300' : 'text-zinc-500'
+                  isSoundsTab ? 'text-zinc-300' : 'text-zinc-500'
                 }`}
               >
                 {totalSounds}
@@ -145,7 +150,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <span
               aria-hidden="true"
               className={`absolute left-1.5 right-1.5 bottom-[-1px] h-[2px] bg-white rounded-full transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                !isVideoTab ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+                isSoundsTab ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
               }`}
             />
           </button>
@@ -197,6 +202,54 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               }`}
             />
           </button>
+
+          {/* Subtle horizontal connector dash */}
+          <span
+            aria-hidden="true"
+            className="w-4 h-[1px] bg-white/[0.14] mx-0.5 shrink-0"
+          />
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isPlaylistsTab}
+            onClick={() => onChangeView && onChangeView('playlists')}
+            className="group relative h-full px-3 flex items-center gap-2.5 transition-colors duration-200"
+          >
+            <span
+              className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isPlaylistsTab
+                  ? 'bg-white border-white text-[#060608]'
+                  : 'bg-[#16161b] border-white/[0.09] text-zinc-400 group-hover:bg-[#1e1e24] group-hover:text-zinc-200'
+              }`}
+            >
+              <ListMusic size={14} strokeWidth={2} />
+            </span>
+            <span
+              className={`text-[13px] transition-colors duration-200 ${
+                isPlaylistsTab
+                  ? 'text-white font-semibold'
+                  : 'text-zinc-400 group-hover:text-zinc-200 font-medium'
+              }`}
+            >
+              Playlists
+            </span>
+            {playlistsCount > 0 && (
+              <span
+                className={`text-[10.5px] font-mono tabular-nums transition-colors duration-200 ${
+                  isPlaylistsTab ? 'text-zinc-300' : 'text-zinc-500'
+                }`}
+              >
+                {playlistsCount}
+              </span>
+            )}
+            <span
+              aria-hidden="true"
+              className={`absolute left-1.5 right-1.5 bottom-[-1px] h-[2px] bg-white rounded-full transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isPlaylistsTab ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+              }`}
+            />
+          </button>
         </div>
 
         <div className="relative flex items-center flex-1 max-w-xs">
@@ -205,7 +258,9 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={isVideoTab ? 'Search videos' : 'Search sounds'}
+            placeholder={
+              isPlaylistsTab ? 'Search playlists & songs' : isVideoTab ? 'Search videos' : 'Search sounds'
+            }
             className="w-full h-9 pl-9 pr-8 text-[12.5px] rounded-[20px] bg-[#0e0e12] border border-white/[0.075] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:bg-[#121218] focus:border-white/[0.22] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
           />
           {searchQuery && (

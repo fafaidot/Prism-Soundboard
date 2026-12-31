@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { SoundItem, ReproductionMode, YouTubeSearchResult, DownloadedYouTubeAudio, VideoClipItem } from '../types';
+import { SoundItem, ReproductionMode, YouTubeSearchResult, DownloadedYouTubeAudio, VideoClipItem, PlaylistItem, PlaylistQueueState } from '../types';
+import { PlaylistsView, PlaylistCover } from './PlaylistsView';
 import {
   Volume2,
   VolumeX,
@@ -31,6 +32,12 @@ import {
   Disc,
   Film,
   Layers,
+  ListMusic,
+  Shuffle,
+  Repeat,
+  Repeat1,
+  SkipBack,
+  SkipForward,
 } from 'lucide-react';
 import prismLogo from '../assets/Prism.png';
 import { audioEngine } from '../services/audioEngine';
@@ -50,6 +57,20 @@ interface InGameOverlayModalProps {
   isStandaloneOverlay?: boolean;
   enableFrostedGlass?: boolean;
   sounds: SoundItem[];
+  playlists?: PlaylistItem[];
+  activeQueue?: PlaylistQueueState | null;
+  onCreatePlaylist?: (name: string) => void;
+  onDuplicatePlaylist?: (playlist: PlaylistItem) => void;
+  onUpdatePlaylist?: (playlist: PlaylistItem) => void;
+  onDeletePlaylist?: (playlistId: string) => void;
+  onPlayPlaylist?: (playlist: PlaylistItem, startIndex?: number, shuffle?: boolean) => void;
+  onImportYouTubePlaylist?: (
+    entries: YouTubeSearchResult[],
+    playlistName: string,
+    targetPlaylistId?: string,
+    coverImage?: string
+  ) => void;
+  onQueueAction?: (payload: { action: 'next' | 'prev' | 'shuffle' | 'repeat' | 'clear' }) => void;
   activeSoundIds: string[];
   pausedSoundIds?: string[];
   playbackProgressMap?: Record<string, number>;
@@ -93,6 +114,15 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   isOpen,
   isStandaloneOverlay = false,
   sounds: initialSounds,
+  playlists = [],
+  activeQueue = null,
+  onCreatePlaylist,
+  onDuplicatePlaylist,
+  onUpdatePlaylist,
+  onDeletePlaylist,
+  onPlayPlaylist,
+  onImportYouTubePlaylist,
+  onQueueAction,
   activeSoundIds,
   pausedSoundIds = [],
   playbackProgressMap = {},
@@ -128,7 +158,8 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
 }) => {
   const accent = accentColor || 'var(--accent-color)';
   const [sounds, setSounds] = useState<SoundItem[]>(initialSounds);
-  const [activeHudView, setActiveHudView] = useState<'sounds' | 'video'>('sounds');
+  const [activeHudView, setActiveHudView] = useState<'sounds' | 'video' | 'playlists'>('sounds');
+  const [openHudPlaylistId, setOpenHudPlaylistId] = useState<string | null>(null);
   const [videoFilter, setVideoFilter] = useState<'all' | 'favorites'>('all');
   const [activePlayingVideo, setActivePlayingVideo] = useState<VideoClipItem | null>(null);
   const [videoOriginRect, setVideoOriginRect] = useState<ClipOriginRect | null>(null);
@@ -200,10 +231,25 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   const [isHudTrimmerOpen, setIsHudTrimmerOpen] = useState(false);
   const [isHudEditOpen, setIsHudEditOpen] = useState(false);
   const [isGamepadActive, setIsGamepadActive] = useState(false);
+  const [isStandaloneVisible, setIsStandaloneVisible] = useState(false);
   const hudRootRef = useRef<HTMLDivElement | null>(null);
   const focusedElRef = useRef<HTMLElement | null>(null);
   const gpZoneRef = useRef<'grid' | 'properties' | 'bar'>('grid');
   const soundsGridRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isStandaloneOverlay || !window.soundboardAPI?.onIpcCommand) return;
+    return window.soundboardAPI.onIpcCommand('overlay-visibility-changed', (visible: boolean) => {
+      setIsStandaloneVisible(!!visible);
+      if (!visible) {
+        gpZoneRef.current = 'grid';
+        if (focusedElRef.current) {
+          focusedElRef.current.removeAttribute('data-gp-focus');
+          focusedElRef.current = null;
+        }
+      }
+    });
+  }, [isStandaloneOverlay]);
   const gamepadStateRef = useRef<{
     prevButtons: boolean[];
     dirHeld: string | null;
@@ -444,7 +490,8 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   const gamepadRefs = useRef<any>({});
 
   useEffect(() => {
-    if (!isOpen && !isStandaloneOverlay) return;
+    const isActuallyVisible = isStandaloneOverlay ? isStandaloneVisible : isOpen;
+    if (!isActuallyVisible) return;
     let rafId = 0;
     gpZoneRef.current = 'grid';
 
@@ -790,7 +837,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
       gpZoneRef.current = 'grid';
       clearFocusAttr();
     };
-  }, [isOpen, isStandaloneOverlay]);
+  }, [isOpen, isStandaloneOverlay, isStandaloneVisible]);
 
   if (!isOpen && !isStandaloneOverlay) return null;
 
@@ -896,12 +943,41 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
   const activeFloatingSound = useMemo(() => {
     if (activeSoundIds && activeSoundIds.length > 0) {
       for (let i = activeSoundIds.length - 1; i >= 0; i--) {
-        const match = sounds.find((s) => s.id === activeSoundIds[i]);
+        const id = activeSoundIds[i];
+        const match = sounds.find((s) => s.id === id);
         if (match) return match;
+        const fromQueue = activeQueue?.order?.find((t) => t.id === id);
+        const fromPlaylists =
+          fromQueue ||
+          playlists.flatMap((p) => p.tracks || []).find((t) => t.id === id);
+        if (fromPlaylists) {
+          return {
+            id: fromPlaylists.id,
+            title: fromPlaylists.title,
+            author: fromPlaylists.author,
+            audioPath: fromPlaylists.audioPath,
+            thumbnail: fromPlaylists.thumbnail,
+            duration: fromPlaylists.duration,
+            hotkey: '',
+            volume: fromPlaylists.volume ?? 100,
+            reproductionMode: 'restart',
+            reproductionOptions: {
+              stopOtherSounds: false,
+              muteOtherSounds: false,
+              muteVoice: false,
+              loop: false,
+            },
+            playCount: 0,
+            isFavorite: false,
+            category: 'playlist',
+            source: 'youtube',
+            dateAdded: fromPlaylists.dateAdded || 0,
+          } as SoundItem;
+        }
       }
     }
     return selectedSound;
-  }, [activeSoundIds, sounds, selectedSound]);
+  }, [activeSoundIds, sounds, selectedSound, activeQueue, playlists]);
 
   const isFloatingSoundPlaying = activeFloatingSound ? activeSoundIds.includes(activeFloatingSound.id) : false;
   const isFloatingPaused = activeFloatingSound ? localPausedIds.includes(activeFloatingSound.id) : false;
@@ -1053,6 +1129,50 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                   }`}
                 />
               </button>
+
+              <span aria-hidden="true" className="w-4 h-[1px] bg-white/[0.14] mx-0.5 shrink-0" />
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeHudView === 'playlists'}
+                onClick={() => setActiveHudView('playlists')}
+                className="group relative h-full px-3 flex items-center gap-2 transition-colors duration-200"
+              >
+                <span
+                  className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeHudView === 'playlists'
+                      ? 'bg-white border-white text-[#060608]'
+                      : 'bg-[#16161b] border-white/[0.09] text-zinc-400 group-hover:bg-[#1e1e24] group-hover:text-zinc-200'
+                  }`}
+                >
+                  <ListMusic size={14} strokeWidth={2} />
+                </span>
+                <span
+                  className={`text-[13px] transition-colors duration-200 ${
+                    activeHudView === 'playlists'
+                      ? 'text-white font-semibold'
+                      : 'text-zinc-400 group-hover:text-zinc-200 font-medium'
+                  }`}
+                >
+                  Playlists
+                </span>
+                {playlists.length > 0 && (
+                  <span
+                    className={`text-[10.5px] font-mono tabular-nums transition-colors duration-200 ${
+                      activeHudView === 'playlists' ? 'text-zinc-300' : 'text-zinc-500'
+                    }`}
+                  >
+                    {playlists.length}
+                  </span>
+                )}
+                <span
+                  aria-hidden="true"
+                  className={`absolute left-1.5 right-1.5 bottom-[-1px] h-[2px] bg-white rounded-full transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeHudView === 'playlists' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+                  }`}
+                />
+              </button>
             </div>
 
             <div className="relative flex items-center flex-1 max-w-xs">
@@ -1061,7 +1181,13 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={activeHudView === 'video' ? 'Search clips' : 'Search sounds'}
+                placeholder={
+                  activeHudView === 'playlists'
+                    ? 'Search playlists & songs'
+                    : activeHudView === 'video'
+                    ? 'Search clips'
+                    : 'Search sounds'
+                }
                 className="w-full h-9 pl-9 pr-8 text-[12.5px] rounded-[20px] bg-[#0e0e12] border border-white/[0.075] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:bg-[#121218] focus:border-white/[0.22] transition-all duration-200"
               />
               {searchQuery && (
@@ -1154,6 +1280,7 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#060608] overflow-hidden">
             {/* Filter + Sort Row — Matches Main App */}
+            {activeHudView !== 'playlists' && (
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3 shrink-0">
               {activeHudView === 'sounds' ? (
                 <div className="flex items-center gap-2">
@@ -1241,9 +1368,30 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
-            {/* Content Grid: Sounds or Video Clips */}
-            {activeHudView === 'sounds' ? (
+            {/* Content Grid: Sounds, Playlists, or Video Clips */}
+            {activeHudView === 'playlists' ? (
+              <PlaylistsView
+                compact
+                playlists={playlists}
+                sounds={sounds}
+                activeSoundIds={activeSoundIds}
+                pausedSoundIds={localPausedIds}
+                activeQueue={activeQueue}
+                searchQuery={searchQuery}
+                accentColor={accent}
+                initialSelectedPlaylistId={openHudPlaylistId}
+                onClearInitialSelectedPlaylist={() => setOpenHudPlaylistId(null)}
+                onCreatePlaylist={(name) => onCreatePlaylist?.(name)}
+                onDuplicatePlaylist={(pl) => onDuplicatePlaylist?.(pl)}
+                onUpdatePlaylist={(pl) => onUpdatePlaylist?.(pl)}
+                onDeletePlaylist={(id) => onDeletePlaylist?.(id)}
+                onPlayPlaylist={(pl, startIndex, shuffle) => onPlayPlaylist?.(pl, startIndex, shuffle)}
+                onStopPlaylist={() => onQueueAction?.({ action: 'clear' })}
+                onImportYouTubePlaylist={onImportYouTubePlaylist}
+              />
+            ) : activeHudView === 'sounds' ? (
               <div
                 ref={soundsGridRef}
                 className={
@@ -1257,23 +1405,92 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                     No sounds found
                   </div>
                 ) : (
-                  filteredSounds.map((sound) => (
-                    <div
-                      key={sound.id}
-                      data-gamepad-sound-id={sound.id}
-                      className="rounded-2xl transition-all duration-150"
-                    >
-                      <SoundCard
-                        sound={sound}
-                        compact={cardSize === 'compact'}
-                        isSelected={selectedSoundId === sound.id}
-                        isPlaying={activeSoundIds.includes(sound.id)}
-                        accentColor={accent}
-                        onSelect={() => setSelectedSoundId(sound.id)}
-                        onPlay={() => onPlaySound(sound)}
-                      />
-                    </div>
-                  ))
+                  <>
+                    {(() => {
+                      if (!activeQueue) return null;
+                      const isPlaylistActivelyPlaying = activeQueue.order.some((t) =>
+                        activeSoundIds.includes(t.id)
+                      );
+                      if (!isPlaylistActivelyPlaying) return null;
+                      const activePl = playlists.find((p) => p.id === activeQueue.playlistId);
+                      if (!activePl) return null;
+                      const curTrack = activeQueue.order[activeQueue.currentIndex];
+                      const isCompact = cardSize === 'compact';
+                      return (
+                        <div
+                          key={`hud_active_pl_${activePl.id}`}
+                          onClick={() => {
+                            setOpenHudPlaylistId(activePl.id);
+                            setActiveHudView('playlists');
+                          }}
+                          title={`Open playlist "${activePl.name}"`}
+                          className="col-span-2 row-span-2 self-stretch h-full group relative flex flex-col select-none cursor-pointer"
+                        >
+                          <div
+                            className={`frosted-card relative flex flex-col flex-1 h-full ${
+                              isCompact ? 'p-2 rounded-[18px]' : 'p-2.5 rounded-[22px]'
+                            } border border-accent/45 bg-[#16161b] hover:bg-[#1a1a22] shadow-[0_0_24px_rgba(56,189,248,0.18)] transition-all duration-150 hover:-translate-y-[1px] active:scale-[0.99] overflow-hidden`}
+                          >
+                            <div className="relative z-10 w-full flex-1 min-h-0 rounded-[14px] bg-[#09090c] border border-white/[0.06] overflow-hidden flex items-center justify-center">
+                              <PlaylistCover
+                                tracks={activePl.tracks || []}
+                                coverImage={activePl.coverImage}
+                                sizeClass="w-full h-full !rounded-none !border-0"
+                              />
+                              <span
+                                className="absolute top-2 left-2 w-7 h-7 rounded-full bg-black/50 backdrop-blur-sm border border-white/15 text-white/90 flex items-center justify-center z-20"
+                                title="Playlist"
+                              >
+                                <ListMusic size={14} />
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onQueueAction?.({ action: 'clear' });
+                                }}
+                                title="Stop playlist"
+                                className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/55 hover:bg-rose-500/85 backdrop-blur-sm border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer z-20"
+                              >
+                                <Square size={10} className="fill-current" />
+                              </button>
+                              <div className="absolute bottom-2 right-2 px-2.5 py-0.5 rounded-[20px] bg-black/80 border border-white/[0.12] text-[11px] font-mono text-zinc-100 font-medium z-20 pointer-events-none tabular-nums">
+                                {activeQueue.currentIndex + 1}/{activeQueue.order.length}
+                              </div>
+                            </div>
+                            <div className={`relative z-10 shrink-0 ${isCompact ? 'mt-2 px-0.5' : 'mt-2.5 px-1'}`}>
+                              <h4 className={`${isCompact ? 'text-[12.5px]' : 'text-[14px]'} font-medium text-zinc-100 truncate leading-snug`}>
+                                <span className="text-accent font-semibold">{activePl.name}</span>
+                                {curTrack ? (
+                                  <>
+                                    <span className="text-zinc-500 mx-1.5">|</span>
+                                    <span>{curTrack.title}</span>
+                                  </>
+                                ) : null}
+                              </h4>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    {filteredSounds.map((sound) => (
+                      <div
+                        key={sound.id}
+                        data-gamepad-sound-id={sound.id}
+                        className="rounded-2xl transition-all duration-150"
+                      >
+                        <SoundCard
+                          sound={sound}
+                          compact={cardSize === 'compact'}
+                          isSelected={selectedSoundId === sound.id}
+                          isPlaying={activeSoundIds.includes(sound.id)}
+                          accentColor={accent}
+                          onSelect={() => setSelectedSoundId(sound.id)}
+                          onPlay={() => onPlaySound(sound)}
+                        />
+                      </div>
+                    ))}
+                  </>
                 )}
               </div>
             ) : (() => {
@@ -1782,6 +1999,28 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
 
                   <div data-gp-transport="true" className="flex items-center gap-1 shrink-0">
                     {isGamepadActive && <PsButtonIcon type="triangle" size={14} className="mr-0.5" />}
+                    {activeQueue && onQueueAction && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onQueueAction({ action: 'shuffle' })}
+                          title={activeQueue.isShuffle ? 'Shuffle on' : 'Shuffle off'}
+                          className={`p-1 rounded-[20px] transition-colors cursor-pointer ${
+                            activeQueue.isShuffle ? 'text-accent bg-accent/15' : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <Shuffle size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onQueueAction({ action: 'prev' })}
+                          title="Previous track"
+                          className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                        >
+                          <SkipBack size={13} />
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1852,6 +2091,28 @@ export const InGameOverlayModal: React.FC<InGameOverlayModalProps> = ({
                     >
                       <ChevronRight size={16} />
                     </button>
+                    {activeQueue && onQueueAction && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onQueueAction({ action: 'next' })}
+                          title="Next track"
+                          className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                        >
+                          <SkipForward size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onQueueAction({ action: 'repeat' })}
+                          title={`Repeat: ${activeQueue.repeatMode}`}
+                          className={`p-1 rounded-[20px] transition-colors cursor-pointer ${
+                            activeQueue.repeatMode !== 'off' ? 'text-accent bg-accent/15' : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          {activeQueue.repeatMode === 'one' ? <Repeat1 size={12} /> : <Repeat size={12} />}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

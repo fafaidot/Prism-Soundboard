@@ -7,6 +7,41 @@ export interface ReproductionOptions {
   loop: boolean;
 }
 
+export interface PlaylistTrack {
+  id: string;
+  title: string;
+  author: string;
+  audioPath: string;
+  audioData?: string;
+  thumbnail: string;
+  duration: number;
+  volume?: number; // 0 to 200 (default 100)
+  dateAdded: number;
+}
+
+export interface PlaylistItem {
+  id: string;
+  name: string;
+  tracks: PlaylistTrack[];
+  soundIds?: string[]; // legacy fallback
+  volume?: number; // 0 to 200 (default 100)
+  crossfadeSeconds?: number; // 0 to 4 (default 1.5)
+  coverImage?: string; // custom cover image data URL or path
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PlaylistRepeatMode = 'off' | 'all' | 'one';
+
+export interface PlaylistQueueState {
+  playlistId: string;
+  playlistName: string;
+  order: PlaylistTrack[];
+  currentIndex: number;
+  isShuffle: boolean;
+  repeatMode: PlaylistRepeatMode;
+}
+
 export interface SoundItem {
   id: string;
   title: string;
@@ -66,6 +101,8 @@ export interface AudioSettings {
   isNoiseGateEnabled?: boolean; // Silences background noise below threshold
   noiseGateThreshold?: number; // In dB (e.g. -39 dB)
   panicHotkey: string; // default "Escape"
+  playlistPanicHotkey?: string; // optional global hotkey to stop only the playlist
+  keepPlaylistOnPanic?: boolean; // default false (keep playlist music playing when Panic / Stop All is pressed)
   repeatLastHotkey?: string; // default "F7" (Replay last played sound)
   overlayHotkey?: string; // default "F8" (In-game Always-On-Top Mini Overlay)
   recordHotkey?: string; // default "F9" (Quick Microphone/System Clip Recording)
@@ -206,13 +243,17 @@ export interface SoundboardAPI {
   // Persistence
   loadSounds: () => Promise<SoundItem[]>;
   saveSounds: (sounds: SoundItem[]) => Promise<boolean>;
+  loadPlaylists?: () => Promise<PlaylistItem[]>;
+  savePlaylists?: (playlists: PlaylistItem[]) => Promise<boolean>;
+  copyAudioToPlaylists?: (audioPath: string, playlistName?: string) => Promise<string>;
   loadSettings: () => Promise<AudioSettings>;
   saveSettings: (settings: AudioSettings) => Promise<boolean>;
 
   // YouTube operations
   searchYouTube: (query: string) => Promise<YouTubeSearchResult[]>;
   getTrendingMusic?: () => Promise<YouTubeSearchResult[]>;
-  downloadYouTubeAudio: (url: string, title?: string) => Promise<{
+  fetchYouTubePlaylist?: (url: string) => Promise<{ title: string; coverImage?: string; entries: YouTubeSearchResult[] }>;
+  downloadYouTubeAudio: (url: string, title?: string, isPlaylist?: boolean, playlistName?: string) => Promise<{
     filePath: string;
     audioData: string;
     thumbnail: string;
@@ -220,9 +261,10 @@ export interface SoundboardAPI {
     title: string;
     author: string;
   }>;
+  cancelYouTubeDownload?: (url?: string) => Promise<{ success: boolean }>;
   getYouTubePreviewUrl: (url: string) => Promise<string | null>;
   onYouTubeDownloadProgress?: (
-    callback: (payload: { url: string; percent: number; stage: 'starting' | 'downloading' | 'processing' | 'done' | 'error' }) => void
+    callback: (payload: { url: string; title?: string; percent: number; stage: 'starting' | 'downloading' | 'processing' | 'done' | 'error' }) => void
   ) => () => void;
   getYouTubeAuthStatus?: () => Promise<{ signedIn: boolean }>;
   signInYouTube?: () => Promise<{ signedIn: boolean }>;
@@ -251,6 +293,7 @@ export interface SoundboardAPI {
   unregisterAllHotkeys: () => Promise<boolean>;
   onGlobalHotkeyTriggered: (callback: (soundId: string) => void) => () => void;
   onPanicHotkeyTriggered: (callback: (payload?: { skipRemoteLog?: boolean }) => void) => () => void;
+  onPlaylistPanicHotkeyTriggered?: (callback: () => void) => () => void;
   onRepeatLastHotkeyTriggered?: (callback: () => void) => () => void;
   onOverlayHotkeyTriggered?: (callback: () => void) => () => void;
   onRecordHotkeyTriggered?: (callback: () => void) => () => void;
@@ -329,6 +372,7 @@ export interface SoundboardAPI {
     height: number;
     lastError: string | null;
   }>;
+  getVideoThumbnail?: (filePath: string) => Promise<string>;
   loadVideoClips?: () => Promise<VideoClipItem[]>;
   saveVideoClips?: (clips: VideoClipItem[]) => Promise<boolean>;
   saveRecordedVideoClip?: (data: { base64: string; duration: number; title?: string; game?: string; width?: number; height?: number }) => Promise<VideoClipItem>;

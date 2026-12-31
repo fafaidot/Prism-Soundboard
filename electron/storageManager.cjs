@@ -62,6 +62,7 @@ class StorageManager {
     this.soundsFile = path.join(this.userDataDir, 'soundboard_sounds.json');
     this.settingsFile = path.join(this.userDataDir, 'soundboard_settings.json');
     this.clipsFile = path.join(this.userDataDir, 'video_clips.json');
+    this.playlistsFile = path.join(this.userDataDir, 'soundboard_playlists.json');
     this.deletedSoundsFile = path.join(this.userDataDir, 'deleted_sounds.json');
 
     // Default media storage root or user-configured custom location
@@ -77,6 +78,7 @@ class StorageManager {
 
     this.audioDir = path.join(this.activeStorageRoot, 'Sounds');
     this.videosDir = path.join(this.activeStorageRoot, 'Videos');
+    this.playlistsDir = path.join(this.activeStorageRoot, 'Playlists');
     this.recycleDir = path.join(this.activeStorageRoot, 'RecycleBin');
 
     this.ensureDirectories();
@@ -94,6 +96,7 @@ class StorageManager {
         this.snapshotsDir,
         this.activeStorageRoot,
         this.audioDir,
+        this.playlistsDir,
         this.videosDir,
         this.recycleDir,
       ];
@@ -123,11 +126,7 @@ class StorageManager {
     const jsonStr = JSON.stringify(data, null, 2);
 
     try {
-      const fd = fs.openSync(tempPath, 'w');
-      fs.writeSync(fd, jsonStr, 0, 'utf-8');
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
-
+      fs.writeFileSync(tempPath, jsonStr, 'utf-8');
       fs.renameSync(tempPath, filePath);
     } catch (err) {
       try {
@@ -139,38 +138,24 @@ class StorageManager {
   }
 
   /**
-   * Create a self-healing snapshot for automatic data recovery.
-   * @param {'sounds' | 'settings' | 'clips'} type
+   * Create a self-healing snapshot for automatic data recovery (throttled to avoid disk stalls).
+   * @param {'sounds' | 'settings' | 'clips' | 'playlists'} type
    * @param {any} data
    */
   createSnapshot(type, data) {
     if (!data) return;
+    if (!this._lastSnapshotAt) this._lastSnapshotAt = {};
+    const now = Date.now();
+    if (this._lastSnapshotAt[type] && now - this._lastSnapshotAt[type] < 30000) {
+      return;
+    }
+    this._lastSnapshotAt[type] = now;
     try {
       if (!fs.existsSync(this.snapshotsDir)) {
         fs.mkdirSync(this.snapshotsDir, { recursive: true });
       }
       const snapshotFile = path.join(this.snapshotsDir, `${type}.snapshot.json`);
       this.atomicWriteJson(snapshotFile, data);
-
-      // Rotating backup (timestamped copy, keeps up to 3)
-      const timestamped = path.join(this.snapshotsDir, `${type}_${Date.now()}.bak.json`);
-      this.atomicWriteJson(timestamped, data);
-
-      // Prune old snapshots of this type (keep 3 latest)
-      const files = fs.readdirSync(this.snapshotsDir)
-        .filter((f) => f.startsWith(`${type}_`) && f.endsWith('.bak.json'))
-        .map((f) => ({
-          name: f,
-          path: path.join(this.snapshotsDir, f),
-          time: fs.statSync(path.join(this.snapshotsDir, f)).mtimeMs,
-        }))
-        .sort((a, b) => b.time - a.time);
-
-      if (files.length > 3) {
-        for (let i = 3; i < files.length; i++) {
-          try { fs.unlinkSync(files[i].path); } catch (_) {}
-        }
-      }
     } catch (err) {
       console.warn(`[StorageManager] Snapshot creation failed for ${type}:`, err);
     }
@@ -588,6 +573,175 @@ class StorageManager {
   // ==========================================
 
   /**
+   * Load playlists.
+   * @returns {any[]}
+   */
+  sanitizeFolderName(name) {
+    const cleaned = String(name || 'Playlist')
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+      .replace(/[. ]+$/g, '')
+      .trim()
+      .slice(0, 64);
+    return cleaned || 'Playlist';
+  }
+
+  getPlaylistSubdir(playlistName) {
+    const safeName = this.sanitizeFolderName(playlistName);
+    const dir = path.join(this.playlistsDir, safeName);
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+    } catch (_) {}
+    return dir;
+  }
+
+  copyTrackToPlaylistsDir(audioPath, playlistName) {
+    if (!audioPath || typeof audioPath !== 'string' || !fs.existsSync(audioPath)) {
+      return audioPath;
+    }
+    try {
+      const targetDir = playlistName ? this.getPlaylistSubdir(playlistName) : this.playlistsDir;
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      const resolvedSrc = path.resolve(audioPath);
+      const resolvedTargetDir = path.resolve(targetDir);
+      if (resolvedSrc.toLowerCase().startsWith(resolvedTargetDir.toLowerCase() + path.sep)) {
+        return audioPath;
+      }
+      const dst = path.join(targetDir, path.basename(resolvedSrc));
+      if (!fs.existsSync(dst)) {
+        fs.copyFileSync(resolvedSrc, dst);
+      }
+      return dst;
+    } catch (err) {
+      console.warn('[StorageManager] Failed to copy track to Playlists dir:', err);
+      return audioPath;
+    }
+  }
+
+  sanitizePlaylists(playlists) {
+    if (!Array.isArray(playlists)) return [];
+    return playlists
+      .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+      .map((pl) => ({
+        ...pl,
+        tracks: Array.isArray(pl.tracks)
+          ? pl.tracks.map((t) => {
+              if (!t || typeof t !== 'object') return t;
+              const copy = { ...t };
+              if (copy.audioPath && copy.audioData) {
+                delete copy.audioData;
+              }
+              if (copy.audioPath) {
+                copy.audioPath = this.copyTrackToPlaylistsDir(copy.audioPath, pl.name);
+              }
+              return copy;
+            })
+          : [],
+      }));
+  }
+
+  loadPlaylists() {
+    const lists = this.loadWithAutoRecovery(this.playlistsFile, 'playlists', []);
+    if (!Array.isArray(lists)) return [];
+    let hadHeavyBase64 = false;
+    for (const pl of lists) {
+      if (Array.isArray(pl?.tracks) && pl.tracks.some((t) => t?.audioPath && t?.audioData)) {
+        hadHeavyBase64 = true;
+        break;
+      }
+    }
+    const clean = this.sanitizePlaylists(lists);
+    if (hadHeavyBase64) {
+      try {
+        this.atomicWriteJson(this.playlistsFile, clean);
+      } catch (_) {}
+    }
+    return clean;
+  }
+
+  cleanupRemovedPlaylistFiles(prevPlaylists, nextPlaylists) {
+    if (!Array.isArray(prevPlaylists) || prevPlaylists.length === 0) return;
+    try {
+      const plRootLower = path.resolve(this.playlistsDir).toLowerCase() + path.sep;
+      const stillUsed = new Set();
+      for (const pl of Array.isArray(nextPlaylists) ? nextPlaylists : []) {
+        for (const t of Array.isArray(pl?.tracks) ? pl.tracks : []) {
+          if (t && t.audioPath) {
+            stillUsed.add(path.resolve(t.audioPath).toLowerCase());
+          }
+        }
+      }
+
+      const dirsToPrune = new Set();
+      for (const pl of prevPlaylists) {
+        const stillExists = (Array.isArray(nextPlaylists) ? nextPlaylists : []).some((p) => p && p.id === pl?.id);
+        if (!stillExists && pl?.name) {
+          dirsToPrune.add(path.join(this.playlistsDir, this.sanitizeFolderName(pl.name)));
+        }
+        for (const t of Array.isArray(pl?.tracks) ? pl.tracks : []) {
+          if (!t || !t.audioPath) continue;
+          const resolved = path.resolve(t.audioPath);
+          const lower = resolved.toLowerCase();
+          // Strict safety: ONLY delete files inside Playlists/ that are no longer referenced by any remaining playlist
+          if (lower.startsWith(plRootLower) && !stillUsed.has(lower)) {
+            if (fs.existsSync(resolved)) {
+              try {
+                fs.unlinkSync(resolved);
+              } catch (_) {}
+            }
+            dirsToPrune.add(path.dirname(resolved));
+          }
+        }
+      }
+
+      // Remove now-empty playlist subfolders (never the Playlists root itself)
+      for (const dir of dirsToPrune) {
+        const resolvedDir = path.resolve(dir);
+        if (
+          resolvedDir.toLowerCase().startsWith(plRootLower) &&
+          fs.existsSync(resolvedDir)
+        ) {
+          try {
+            if (fs.readdirSync(resolvedDir).length === 0) {
+              fs.rmdirSync(resolvedDir);
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (err) {
+      console.warn('[StorageManager] Failed to clean up removed playlist files:', err);
+    }
+  }
+
+  /**
+   * Save playlists atomically.
+   * @param {any[]} playlists
+   */
+  savePlaylists(playlists) {
+    if (!Array.isArray(playlists)) return false;
+    try {
+      let prevPlaylists = [];
+      if (fs.existsSync(this.playlistsFile)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(this.playlistsFile, 'utf-8'));
+          if (Array.isArray(parsed)) prevPlaylists = parsed;
+        } catch (_) {}
+      }
+      const clean = this.sanitizePlaylists(playlists);
+      this.atomicWriteJson(this.playlistsFile, clean);
+      this.cleanupRemovedPlaylistFiles(prevPlaylists, clean);
+      this.createSnapshot('playlists', clean);
+      return true;
+    } catch (err) {
+      console.error('[StorageManager] Failed to save playlists:', err);
+      return false;
+    }
+  }
+
+  /**
    * Load video clips.
    * @returns {any[]}
    */
@@ -642,7 +796,25 @@ class StorageManager {
     if (fs.existsSync(this.deletedSoundsFile)) {
       try {
         const raw = fs.readFileSync(this.deletedSoundsFile, 'utf-8');
-        return JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          let hadHeavyBase64 = false;
+          const clean = parsed.map((s) => {
+            if (s && s.audioPath && s.audioData) {
+              hadHeavyBase64 = true;
+              const copy = { ...s };
+              delete copy.audioData;
+              return copy;
+            }
+            return s;
+          });
+          if (hadHeavyBase64) {
+            try {
+              this.atomicWriteJson(this.deletedSoundsFile, clean);
+            } catch (_) {}
+          }
+          return clean;
+        }
       } catch (_) {}
     }
     return [];
@@ -657,12 +829,19 @@ class StorageManager {
     if (!sound || !sound.id) return null;
 
     let updatedSound = { ...sound, deletedAt: Date.now() };
+    if (updatedSound.audioPath && updatedSound.audioData) {
+      delete updatedSound.audioData;
+    }
     if (sound.audioPath && fs.existsSync(sound.audioPath)) {
       const fileName = path.basename(sound.audioPath);
       const targetPath = path.join(this.recycleDir, fileName);
       try {
-        fs.copyFileSync(sound.audioPath, targetPath);
-        fs.unlinkSync(sound.audioPath);
+        try {
+          fs.renameSync(sound.audioPath, targetPath);
+        } catch (renameErr) {
+          fs.copyFileSync(sound.audioPath, targetPath);
+          fs.unlinkSync(sound.audioPath);
+        }
         updatedSound.audioPath = targetPath;
       } catch (err) {
         console.warn('[StorageManager] Error archiving audio file to RecycleBin:', err);
@@ -688,13 +867,20 @@ class StorageManager {
 
     let restoredSound = { ...target };
     delete restoredSound.deletedAt;
+    if (restoredSound.audioPath && restoredSound.audioData) {
+      delete restoredSound.audioData;
+    }
 
     if (target.audioPath && fs.existsSync(target.audioPath)) {
       const fileName = path.basename(target.audioPath);
       const activePath = path.join(this.audioDir, fileName);
       try {
-        fs.copyFileSync(target.audioPath, activePath);
-        fs.unlinkSync(target.audioPath);
+        try {
+          fs.renameSync(target.audioPath, activePath);
+        } catch (renameErr) {
+          fs.copyFileSync(target.audioPath, activePath);
+          fs.unlinkSync(target.audioPath);
+        }
         restoredSound.audioPath = activePath;
       } catch (err) {
         console.warn('[StorageManager] Error moving file back to Sounds:', err);
@@ -759,8 +945,28 @@ class StorageManager {
 
       const settings = this.loadSettings();
       const deletedSounds = this.loadDeletedSounds();
+      const playlists = this.loadPlaylists();
 
       const zip = new AdmZip();
+
+      // Package playlists audio files
+      const packagedPlaylists = playlists.map((pl) => {
+        const tracks = Array.isArray(pl.tracks)
+          ? pl.tracks.map((t) => {
+              const copy = { ...t };
+              delete copy.audioData;
+              if (copy.audioPath && fs.existsSync(copy.audioPath)) {
+                try {
+                  const fileName = path.basename(copy.audioPath);
+                  zip.addLocalFile(copy.audioPath, 'playlists');
+                  copy.audioPath = `playlists/${fileName}`;
+                } catch (e) {}
+              }
+              return copy;
+            })
+          : [];
+        return { ...pl, tracks };
+      });
 
       // Package audio files
       const totalAudio = sounds.length;
@@ -849,10 +1055,12 @@ class StorageManager {
           sounds: packagedSounds.length,
           videoClips: packagedClips.length,
           deletedSounds: packagedDeleted.length,
+          playlists: packagedPlaylists.length,
         },
         sounds: packagedSounds,
         videoClips: packagedClips,
         deletedSounds: packagedDeleted,
+        playlists: packagedPlaylists,
         settings,
       };
 
@@ -930,6 +1138,10 @@ class StorageManager {
             } else if (entryName.startsWith('videos/') || entryName.includes('/videos/')) {
               const destPath = path.join(this.videosDir, fileName);
               fs.writeFileSync(destPath, entry.getData());
+            } else if (entryName.startsWith('playlists/') || entryName.includes('/playlists/')) {
+              fs.mkdirSync(this.playlistsDir, { recursive: true });
+              const destPath = path.join(this.playlistsDir, fileName);
+              fs.writeFileSync(destPath, entry.getData());
             } else if (entryName.startsWith('recycle/') || entryName.includes('/recycle/')) {
               const destPath = path.join(this.recycleDir, fileName);
               fs.writeFileSync(destPath, entry.getData());
@@ -984,6 +1196,28 @@ class StorageManager {
             }
             return item;
           });
+        }
+
+        // Restore playlists & re-point track paths
+        if (Array.isArray(manifest.playlists)) {
+          fs.mkdirSync(this.playlistsDir, { recursive: true });
+          const restoredPlaylists = manifest.playlists.map((pl) => ({
+            ...pl,
+            tracks: Array.isArray(pl.tracks)
+              ? pl.tracks.map((t) => {
+                  const copy = { ...t };
+                  if (copy.audioPath) {
+                    const fileName = extractFileName(copy.audioPath);
+                    const inPl = path.join(this.playlistsDir, fileName);
+                    const inAud = path.join(this.audioDir, fileName);
+                    if (fs.existsSync(inPl)) copy.audioPath = inPl;
+                    else if (fs.existsSync(inAud)) copy.audioPath = inAud;
+                  }
+                  return copy;
+                })
+              : [],
+          }));
+          this.savePlaylists(restoredPlaylists);
         }
 
         // Atomically write restored databases from manifest

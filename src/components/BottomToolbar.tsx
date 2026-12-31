@@ -15,9 +15,16 @@ import {
   ChevronRight,
   AudioWaveform,
   Smartphone,
+  Shuffle,
+  Repeat,
+  Repeat1,
+  SkipBack,
+  SkipForward,
+  ListMusic,
+  X,
 } from 'lucide-react';
 import { audioEngine } from '../services/audioEngine';
-import { SoundItem } from '../types';
+import { SoundItem, PlaylistQueueState } from '../types';
 import { Slider } from './Slider';
 import { formatSoundDisplayTitle } from '../utils/soundDisplay';
 
@@ -44,6 +51,14 @@ interface BottomToolbarProps {
   onSkipSound?: (deltaSeconds: number) => void;
   onTogglePause?: () => void;
   isPaused?: boolean;
+  activeQueue?: PlaylistQueueState | null;
+  onQueuePrev?: () => void;
+  onQueueNext?: () => void;
+  onToggleQueueShuffle?: () => void;
+  onCycleQueueRepeat?: () => void;
+  onQueueJump?: (index: number) => void;
+  onQueueRemove?: (index: number) => void;
+  onQueueClear?: () => void;
   phoneConnectedCount?: number;
   phoneServerRunning?: boolean;
   onOpenPhoneRemote?: () => void;
@@ -70,6 +85,14 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   onSkipSound,
   onTogglePause,
   isPaused = false,
+  activeQueue = null,
+  onQueuePrev,
+  onQueueNext,
+  onToggleQueueShuffle,
+  onCycleQueueRepeat,
+  onQueueJump,
+  onQueueRemove,
+  onQueueClear,
   phoneConnectedCount = 0,
   phoneServerRunning = false,
   onOpenPhoneRemote,
@@ -77,7 +100,9 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
   const [previousVolume, setPreviousVolume] = useState<number>(speakerVolume || 100);
   const [previousPartyVolume, setPreviousPartyVolume] = useState<number>(partyMicVolume || 100);
   const [showVolumeMixer, setShowVolumeMixer] = useState(false);
+  const [showQueuePopover, setShowQueuePopover] = useState(false);
   const mixerRef = useRef<HTMLDivElement | null>(null);
+  const queueRef = useRef<HTMLDivElement | null>(null);
   const isMuted = speakerVolume === 0;
   const isPartyMuted = partyMicVolume === 0;
   const isSplitVolume =
@@ -103,6 +128,24 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
       document.removeEventListener('keydown', handleKey);
     };
   }, [showVolumeMixer]);
+
+  useEffect(() => {
+    if (!showQueuePopover) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (queueRef.current && !queueRef.current.contains(e.target as Node)) {
+        setShowQueuePopover(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowQueuePopover(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showQueuePopover]);
 
   const handleToggleMute = () => {
     if (isMuted) {
@@ -568,11 +611,39 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {activeQueue && onToggleQueueShuffle && (
+              <button
+                type="button"
+                onClick={onToggleQueueShuffle}
+                title={activeQueue.isShuffle ? 'Shuffle on' : 'Shuffle off'}
+                className={`p-1 rounded-[20px] transition-colors cursor-pointer ${
+                  activeQueue.isShuffle
+                    ? 'text-accent bg-accent/15'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                <Shuffle size={13} />
+              </button>
+            )}
+
+            {activeQueue && onQueuePrev && (
+              <button
+                type="button"
+                onClick={onQueuePrev}
+                aria-label="Previous track"
+                title="Previous track"
+                className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] active:scale-90 transition-all duration-150 cursor-pointer"
+              >
+                <SkipBack size={14} />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onSkipSound && onSkipSound(-5)}
               disabled={!activeSound || !isActiveSoundPlaying}
               aria-label="Rewind 5s"
+              title="Rewind 5s"
               className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] hover:-translate-x-0.5 active:scale-90 transition-all duration-150 disabled:opacity-30 disabled:hover:translate-x-0"
             >
               <ChevronLeft size={16} />
@@ -599,10 +670,121 @@ export const BottomToolbar: React.FC<BottomToolbarProps> = ({
               onClick={() => onSkipSound && onSkipSound(5)}
               disabled={!activeSound || !isActiveSoundPlaying}
               aria-label="Forward 5s"
+              title="Forward 5s"
               className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] hover:translate-x-0.5 active:scale-90 transition-all duration-150 disabled:opacity-30 disabled:hover:translate-x-0"
             >
               <ChevronRight size={16} />
             </button>
+
+            {activeQueue && onQueueNext && (
+              <button
+                type="button"
+                onClick={onQueueNext}
+                aria-label="Next track"
+                title="Next track"
+                className="p-1 rounded-[20px] text-zinc-400 hover:text-white hover:bg-white/[0.06] active:scale-90 transition-all duration-150 cursor-pointer"
+              >
+                <SkipForward size={14} />
+              </button>
+            )}
+
+            {activeQueue && onCycleQueueRepeat && (
+              <button
+                type="button"
+                onClick={onCycleQueueRepeat}
+                title={`Repeat: ${activeQueue.repeatMode}`}
+                className={`p-1 rounded-[20px] transition-colors cursor-pointer ${
+                  activeQueue.repeatMode !== 'off'
+                    ? 'text-accent bg-accent/15'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                {activeQueue.repeatMode === 'one' ? <Repeat1 size={13} /> : <Repeat size={13} />}
+              </button>
+            )}
+
+            {activeQueue && (
+              <div ref={queueRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowQueuePopover((v) => !v)}
+                  title="Up Next queue"
+                  className={`p-1 rounded-[20px] transition-colors cursor-pointer ${
+                    showQueuePopover
+                      ? 'text-accent bg-accent/15'
+                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <ListMusic size={14} />
+                </button>
+
+                {showQueuePopover && (
+                  <div className="absolute bottom-[calc(100%+14px)] right-0 w-72 max-h-80 rounded-2xl frosted-dropdown bg-[#111115] border border-white/[0.1] shadow-[0_18px_50px_rgba(0,0,0,0.7)] flex flex-col overflow-hidden z-50">
+                    <div className="px-3.5 py-2.5 border-b border-white/[0.08] frosted-modal-chrome flex items-center justify-between">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-bold text-white truncate">
+                          Up Next · {activeQueue.playlistName}
+                        </p>
+                        <p className="text-[10px] text-zinc-400 tabular-nums">
+                          Track {activeQueue.currentIndex + 1} of {activeQueue.order.length}
+                        </p>
+                      </div>
+                      {onQueueClear && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onQueueClear();
+                            setShowQueuePopover(false);
+                          }}
+                          className="text-[10.5px] text-zinc-400 hover:text-rose-300 px-2 py-0.5 rounded-full hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+                      {activeQueue.order.map((track, idx) => {
+                        const isCurrent = idx === activeQueue.currentIndex;
+                        return (
+                          <div
+                            key={`${track.id}_${idx}`}
+                            onClick={() => onQueueJump?.(idx)}
+                            className={`group px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                              isCurrent
+                                ? 'bg-accent/15 border border-accent/30'
+                                : 'hover:bg-white/[0.06] border border-transparent'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-4 text-center font-mono text-[10px] text-zinc-500 shrink-0">
+                                {isCurrent ? <Play size={9} className="inline fill-current text-accent" /> : idx + 1}
+                              </span>
+                              <span className={`text-[11.5px] truncate ${isCurrent ? 'text-accent font-semibold' : 'text-zinc-200'}`}>
+                                {track.title}
+                              </span>
+                            </div>
+                            {onQueueRemove && !isCurrent && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onQueueRemove(idx);
+                                }}
+                                title="Remove from queue"
+                                className="p-1 rounded-full text-zinc-500 hover:text-rose-400 opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                              >
+                                <X size={11} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

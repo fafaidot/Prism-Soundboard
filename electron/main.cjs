@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const https = require('https');
 const AdmZip = require('adm-zip');
 const { RemoteServer } = require('./remoteServer.cjs');
@@ -79,6 +80,7 @@ let controllerHookProcess = null;
 const registeredHotkeys = new Map(); // normalizedKey -> soundId
 const lastHotkeyTriggerTime = new Map(); // normalizedKey -> timestamp (for debounce)
 let panicHotkey = 'Escape';
+let playlistPanicHotkey = '';
 let repeatLastHotkey = 'F7';
 let overlayHotkey = 'F8';
 let recordHotkey = 'F9';
@@ -219,10 +221,8 @@ function startControllerHook() {
           toggleOverlayWindow();
         } else if (line.startsWith('CTRL:')) {
           const action = line.substring(5).trim();
-          if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible()) {
+          if (isOverlayOpen && overlayWindow && !overlayWindow.isDestroyed()) {
             overlayWindow.webContents.send('controller-input', action);
-          } else if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('controller-input', action);
           }
         } else if (line === 'READY') {
           console.log('[ControllerHook] Ready. Listening for PS/Guide button double-tap.');
@@ -297,6 +297,7 @@ function hideOverlayWindow() {
     overlayWindow.setIgnoreMouseEvents(true, { forward: true });
     overlayWindow.setFocusable(false);
     overlayWindow.blur();
+    overlayWindow.webContents.send('overlay-visibility-changed', false);
   } catch (e) {}
 }
 
@@ -329,6 +330,7 @@ function showOverlayWindow() {
     overlayWindow.setOpacity(1);
     overlayWindow.moveTop();
     overlayWindow.focus();
+    overlayWindow.webContents.send('overlay-visibility-changed', true);
   } catch (e) {}
 }
 
@@ -401,6 +403,7 @@ function createOverlayWindow() {
         overlayWindow.webContents.send('sounds-updated', getEffectiveSounds());
         overlayWindow.webContents.send('video-clips-updated', storageManager.loadVideoClips());
         overlayWindow.webContents.send('deleted-sounds-updated', storageManager.loadDeletedSounds());
+        overlayWindow.webContents.send('playlists-updated', storageManager.loadPlaylists());
       }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('request-overlay-sync');
@@ -446,6 +449,15 @@ function handleHookKeyDown(rawKey) {
     console.log('[GlobalKeyHook] -> Triggering Panic Hotkey');
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('panic-hotkey-triggered');
+    }
+    return;
+  }
+
+  // Check playlist-only panic hotkey
+  if (playlistPanicHotkey && norm === normalizeKey(playlistPanicHotkey)) {
+    console.log('[GlobalKeyHook] -> Triggering Playlist Panic Hotkey');
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('playlist-panic-hotkey-triggered');
     }
     return;
   }
@@ -596,14 +608,23 @@ function startVideosDirectoryWatcher() {
 try {
   const s = storageManager.loadSettings();
   if (s.panicHotkey) panicHotkey = s.panicHotkey;
+  if (typeof s.playlistPanicHotkey === 'string') playlistPanicHotkey = s.playlistPanicHotkey;
   if (s.repeatLastHotkey) repeatLastHotkey = s.repeatLastHotkey;
   if (s.overlayHotkey) overlayHotkey = s.overlayHotkey;
   if (s.recordHotkey) recordHotkey = s.recordHotkey;
   if (s.videoClipHotkey) videoClipHotkey = s.videoClipHotkey;
 } catch (e) {}
 
-// Locate yt-dlp binary
+// Locate yt-dlp binary (prefer unpacked onedir build to avoid PyInstaller %TEMP% extraction overhead)
 function getYtDlpPath() {
+  const localUnpacked = path.join(__dirname, '../bin/yt-dlp/yt-dlp.exe');
+  if (fs.existsSync(localUnpacked)) {
+    return localUnpacked;
+  }
+  const appUnpacked = path.join(process.resourcesPath || '', 'bin/yt-dlp/yt-dlp.exe');
+  if (fs.existsSync(appUnpacked)) {
+    return appUnpacked;
+  }
   const localBin = path.join(__dirname, '../bin/yt-dlp.exe');
   if (fs.existsSync(localBin)) {
     return localBin;
@@ -1227,6 +1248,36 @@ ipcMain.on('sync-toggle-pause-sound', (_event, soundId) => {
   }
 });
 
+ipcMain.on('sync-play-playlist', (_event, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('remote-play-playlist', payload);
+  }
+});
+
+ipcMain.on('sync-queue-action', (_event, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('live-queue-action', payload);
+  }
+});
+
+ipcMain.on('sync-queue-state', (_event, queueState) => {
+  remoteServer.updateActiveQueue(queueState);
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('queue-state-updated', queueState);
+  }
+});
+
+ipcMain.on('sync-playlists-updated', (event, playlists) => {
+  if (!Array.isArray(playlists)) return;
+  remoteServer.updatePlaylists(playlists);
+  if (overlayWindow && !overlayWindow.isDestroyed() && event.sender !== overlayWindow.webContents) {
+    overlayWindow.webContents.send('playlists-updated', playlists);
+  }
+  if (mainWindow && !mainWindow.isDestroyed() && event.sender !== mainWindow.webContents) {
+    mainWindow.webContents.send('playlists-updated', playlists);
+  }
+});
+
 function applyFrostedGlassSetting(_enabled) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     try {
@@ -1340,6 +1391,31 @@ ipcMain.handle('save-sounds', async (_event, sounds) => {
   return true;
 });
 
+ipcMain.handle('load-playlists', async () => {
+  const loaded = storageManager.loadPlaylists();
+  remoteServer.updatePlaylists(loaded);
+  return loaded;
+});
+
+ipcMain.handle('copy-audio-to-playlists', async (_event, payload) => {
+  if (typeof payload === 'string') {
+    return storageManager.copyTrackToPlaylistsDir(payload);
+  }
+  return storageManager.copyTrackToPlaylistsDir(payload?.audioPath, payload?.playlistName);
+});
+
+ipcMain.handle('save-playlists', async (event, playlists) => {
+  storageManager.savePlaylists(playlists);
+  remoteServer.updatePlaylists(playlists);
+  if (overlayWindow && !overlayWindow.isDestroyed() && event.sender !== overlayWindow.webContents) {
+    overlayWindow.webContents.send('playlists-updated', playlists);
+  }
+  if (mainWindow && !mainWindow.isDestroyed() && event.sender !== mainWindow.webContents) {
+    mainWindow.webContents.send('playlists-updated', playlists);
+  }
+  return true;
+});
+
 ipcMain.handle('open-sound-settings', () => {
   shell.openExternal('ms-settings:sound');
 });
@@ -1441,6 +1517,9 @@ ipcMain.handle('import-soundboard-backup', async (event) => {
 
       if (res.settings) {
         if (res.settings.panicHotkey) panicHotkey = res.settings.panicHotkey;
+        if (typeof res.settings.playlistPanicHotkey === 'string') {
+          playlistPanicHotkey = res.settings.playlistPanicHotkey;
+        }
         if (res.settings.repeatLastHotkey) repeatLastHotkey = res.settings.repeatLastHotkey;
         if (res.settings.overlayHotkey) overlayHotkey = res.settings.overlayHotkey;
         if (res.settings.recordHotkey) recordHotkey = res.settings.recordHotkey;
@@ -1546,6 +1625,9 @@ ipcMain.handle('load-settings', async () => {
   try {
     const loaded = storageManager.loadSettings();
     if (loaded.panicHotkey) panicHotkey = loaded.panicHotkey;
+    if (typeof loaded.playlistPanicHotkey === 'string') {
+      playlistPanicHotkey = loaded.playlistPanicHotkey;
+    }
     if (loaded.repeatLastHotkey) repeatLastHotkey = loaded.repeatLastHotkey;
     if (loaded.overlayHotkey) overlayHotkey = loaded.overlayHotkey;
     if (loaded.recordHotkey) recordHotkey = loaded.recordHotkey;
@@ -1564,6 +1646,9 @@ ipcMain.handle('save-settings', async (_event, settings) => {
     }
     if (settings.panicHotkey) {
       panicHotkey = settings.panicHotkey;
+    }
+    if (typeof settings.playlistPanicHotkey === 'string') {
+      playlistPanicHotkey = settings.playlistPanicHotkey;
     }
     if (settings.repeatLastHotkey) {
       repeatLastHotkey = settings.repeatLastHotkey;
@@ -1904,16 +1989,32 @@ function broadcastYouTubeDownloadProgress(payload) {
 const previewUrlCache = new Map(); // url -> { streamUrl, ts }
 const PREVIEW_CACHE_TTL_MS = 30 * 60 * 1000;
 
-function performDownloadYouTubeAudio(url, customTitle) {
+const activeYouTubeDownloads = new Map();
+
+function killChildProcessTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    }
+    child.kill('SIGKILL');
+  } catch (e) {}
+}
+
+function performDownloadYouTubeAudio(url, customTitle, opts = {}) {
   return new Promise((resolve, reject) => {
     ensureStorageDirectories();
+    const outDir = opts && opts.targetDir ? opts.targetDir : AUDIO_DIR;
+    if (!fs.existsSync(outDir)) {
+      fs.mkdirSync(outDir, { recursive: true });
+    }
     const ytDlp = getYtDlpPath();
     const ffmpeg = getFfmpegPath();
     const hasFfmpeg = ffmpeg && ffmpeg !== 'ffmpeg' && fs.existsSync(ffmpeg);
-    const fileId = `yt_${Date.now()}`;
-    const outputTemplate = path.join(AUDIO_DIR, `${fileId}.%(ext)s`);
+    const fileId = `yt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const outputTemplate = path.join(outDir, `${fileId}.%(ext)s`);
 
-    broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'starting' });
+    broadcastYouTubeDownloadProgress({ url, title: customTitle || '', percent: 0, stage: 'starting' });
 
     const args = [];
     const jsRuntime = detectYtJsRuntime();
@@ -1922,7 +2023,10 @@ function performDownloadYouTubeAudio(url, customTitle) {
     args.push(
       '--no-cookies',
       '--extractor-args', 'youtube:player_client=web_embedded',
-      '-f', 'bestaudio[ext=m4a]/bestaudio/best',
+      '-f', 'bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/best[protocol=https]/bestaudio/best',
+      '--retries', '3',
+      '--fragment-retries', '3',
+      '--retry-sleep', '1',
       '--progress',
       '--newline',
       '--progress-template', 'download:PRISM_DL:%(progress.downloaded_bytes)s/%(progress.total_bytes)s/%(progress.total_bytes_estimate)s/%(progress._percent_str)s'
@@ -1943,6 +2047,8 @@ function performDownloadYouTubeAudio(url, customTitle) {
       windowsHide: true,
       env: { ...process.env, PYTHONUNBUFFERED: '1' },
     });
+    const dlEntry = { child, cancelled: false, fileId };
+    activeYouTubeDownloads.set(url, dlEntry);
     let jsonOutput = '';
     let stderr = '';
     let stdoutCarry = '';
@@ -1970,11 +2076,11 @@ function performDownloadYouTubeAudio(url, customTitle) {
         const clamped = Math.max(0, Math.min(99, pct));
         if (Math.abs(clamped - lastPercent) >= 0.5 && (clamped >= lastPercent || clamped < 95)) {
           lastPercent = clamped;
-          broadcastYouTubeDownloadProgress({ url, percent: clamped, stage: 'downloading' });
+          broadcastYouTubeDownloadProgress({ url, title: customTitle || '', percent: clamped, stage: 'downloading' });
         }
       } else if (/\[ExtractAudio\]|Deleting original file|\[Merger\]/i.test(line)) {
         lastPercent = 99;
-        broadcastYouTubeDownloadProgress({ url, percent: 99, stage: 'processing' });
+        broadcastYouTubeDownloadProgress({ url, title: customTitle || '', percent: 99, stage: 'processing' });
       }
     };
 
@@ -2002,7 +2108,30 @@ function performDownloadYouTubeAudio(url, customTitle) {
     });
 
     child.on('close', async (code) => {
+      if (activeYouTubeDownloads.get(url) === dlEntry) {
+        activeYouTubeDownloads.delete(url);
+      }
+      if (dlEntry.cancelled) {
+        try {
+          const files = fs.readdirSync(outDir);
+          for (const f of files) {
+            if (f.startsWith(fileId)) {
+              fs.unlinkSync(path.join(outDir, f));
+            }
+          }
+        } catch (e) {}
+        broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
+        return reject(new Error('Download cancelled'));
+      }
       if (code !== 0) {
+        try {
+          const leftover = fs.readdirSync(outDir);
+          for (const f of leftover) {
+            if (f.startsWith(fileId)) {
+              fs.unlinkSync(path.join(outDir, f));
+            }
+          }
+        } catch (e) {}
         console.error('yt-dlp download failed:', stderr);
         broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
         const errLine = stderr
@@ -2026,25 +2155,18 @@ function performDownloadYouTubeAudio(url, customTitle) {
           }
         }
 
-        const files = fs.readdirSync(AUDIO_DIR).filter((f) => f.startsWith(fileId));
+        const files = fs.readdirSync(outDir).filter((f) => f.startsWith(fileId));
         if (files.length === 0) {
           broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
           return reject(new Error('Audio file not found after download.'));
         }
 
-        const audioFilePath = path.join(AUDIO_DIR, files[0]);
-        const audioBuffer = fs.readFileSync(audioFilePath);
-        if (!audioBuffer || audioBuffer.length === 0) {
+        const audioFilePath = path.join(outDir, files[0]);
+        const stat = fs.statSync(audioFilePath);
+        if (!stat || stat.size === 0) {
           broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
           return reject(new Error('Downloaded audio file was empty.'));
         }
-        const ext = path.extname(audioFilePath).toLowerCase().replace('.', '');
-        let mime = ext;
-        if (ext === 'm4a') mime = 'mp4';
-        else if (ext === 'webm') mime = 'webm';
-        else if (ext === 'mp3') mime = 'mpeg';
-        else if (ext === 'ogg' || ext === 'opus') mime = 'ogg';
-        const audioData = `data:audio/${mime};base64,${audioBuffer.toString('base64')}`;
 
         let thumbUrl = meta.thumbnail || (meta.thumbnails && meta.thumbnails.length ? meta.thumbnails[meta.thumbnails.length - 1].url : '');
 
@@ -2052,7 +2174,7 @@ function performDownloadYouTubeAudio(url, customTitle) {
 
         resolve({
           filePath: audioFilePath,
-          audioData,
+          audioData: '',
           thumbnail: thumbUrl,
           duration: meta.duration || 0,
           title: customTitle || meta.title || 'Downloaded Sound',
@@ -2118,9 +2240,138 @@ ipcMain.handle('get-youtube-preview-url', async (_event, url) => {
   });
 });
 
+async function fetchSpotifyPlaylistTracks(spotifyUrl) {
+  const m = spotifyUrl.match(/open\.spotify\.com\/(?:intl-[a-z]{2}\/)?(playlist|album)\/([a-zA-Z0-9]+)/i);
+  if (!m) {
+    throw new Error('Invalid Spotify playlist or album URL.');
+  }
+  const kind = m[1].toLowerCase();
+  const id = m[2];
+  const embedUrl = `https://open.spotify.com/embed/${kind}/${id}`;
+  const resp = await fetch(embedUrl, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+    },
+  });
+  if (!resp.ok) {
+    throw new Error(`Could not load Spotify ${kind} (HTTP ${resp.status}). Make sure it is set to Public.`);
+  }
+  const html = await resp.text();
+  const nextDataMatch = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!nextDataMatch) {
+    throw new Error('Could not parse Spotify playlist data. Make sure the playlist is Public.');
+  }
+  const parsed = JSON.parse(nextDataMatch[1]);
+  const entity = parsed?.props?.pageProps?.state?.data?.entity;
+  const trackList = Array.isArray(entity?.trackList) ? entity.trackList : [];
+  if (trackList.length === 0) {
+    throw new Error('No tracks found in that Spotify link (is it private or empty?).');
+  }
+
+  const coverImage =
+    entity?.coverArt?.sources?.[0]?.url ||
+    entity?.visualIdentity?.image?.[0]?.url ||
+    '';
+  const title = (entity?.name || 'Spotify Playlist').trim();
+
+  const entries = trackList.map((tr, idx) => {
+    const rawTitle = String(tr?.title || 'Unknown Track').replace(/\u00A0/g, ' ').trim();
+    const rawArtist = String(tr?.subtitle || '').replace(/\u00A0/g, ' ').trim();
+    const durationSec = Math.max(0, Math.round((tr?.duration || 0) / 1000));
+    const mins = Math.floor(durationSec / 60);
+    const secs = durationSec % 60;
+    const duration = durationSec > 0 ? `${mins}:${secs < 10 ? '0' : ''}${secs}` : '';
+    const displayTitle = rawArtist ? `${rawArtist} - ${rawTitle}` : rawTitle;
+    const searchQuery = rawArtist ? `${rawArtist} - ${rawTitle} audio` : `${rawTitle} audio`;
+    return {
+      id: tr?.uri || tr?.uid || `sp_${id}_${idx}`,
+      title: displayTitle,
+      channel: rawArtist || 'Spotify',
+      duration,
+      durationSec,
+      thumbnail: coverImage,
+      url: `ytsearch1:${searchQuery}`,
+    };
+  });
+
+  return { title, coverImage, entries };
+}
+
+// YouTube & Spotify Playlist Bulk Fetcher
+ipcMain.handle('fetch-youtube-playlist', async (_event, url) => {
+  if (!url || typeof url !== 'string') return { title: 'Playlist', entries: [] };
+  const trimmed = url.trim();
+  if (/open\.spotify\.com\/(?:intl-[a-z]{2}\/)?(playlist|album)\//i.test(trimmed)) {
+    return fetchSpotifyPlaylistTracks(trimmed);
+  }
+  return new Promise((resolve, reject) => {
+    const ytDlp = getYtDlpPath();
+    const args = [
+      trimmed,
+      '--flat-playlist',
+      '--dump-json',
+      '--playlist-end',
+      '50',
+      '--ignore-errors',
+      '--no-check-certificates',
+    ];
+    const child = spawn(ytDlp, args, { windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d.toString(); });
+    child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.on('close', () => {
+      let playlistTitle = 'YouTube Playlist';
+      const lines = stdout.split('\n');
+      for (const line of lines) {
+        if (!line.trim().startsWith('{')) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj.playlist_title) {
+            playlistTitle = obj.playlist_title;
+            break;
+          }
+        } catch {}
+      }
+      const entries = parseYtDlpEntries(stdout, 'YouTube', '');
+      if (entries.length === 0 && stderr) {
+        return reject(new Error('Could not load tracks from that YouTube playlist URL.'));
+      }
+      resolve({ title: playlistTitle, entries });
+    });
+    child.on('error', (err) => reject(err));
+  });
+});
+
 // YouTube Audio Download
-ipcMain.handle('download-youtube-audio', async (_event, { url, title: customTitle }) => {
-  return performDownloadYouTubeAudio(url, customTitle);
+ipcMain.handle('download-youtube-audio', async (_event, { url, title: customTitle, isPlaylist, playlistName }) => {
+  return performDownloadYouTubeAudio(url, customTitle, {
+    targetDir: isPlaylist
+      ? storageManager.getPlaylistSubdir(playlistName || 'Playlist')
+      : AUDIO_DIR,
+  });
+});
+
+ipcMain.handle('cancel-youtube-download', async (_event, { url } = {}) => {
+  if (url) {
+    const entry = activeYouTubeDownloads.get(url);
+    if (entry) {
+      entry.cancelled = true;
+      killChildProcessTree(entry.child);
+      activeYouTubeDownloads.delete(url);
+      broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
+      return { success: true };
+    }
+    broadcastYouTubeDownloadProgress({ url, percent: 0, stage: 'error' });
+    return { success: false };
+  }
+  for (const [dlUrl, entry] of activeYouTubeDownloads.entries()) {
+    entry.cancelled = true;
+    killChildProcessTree(entry.child);
+    broadcastYouTubeDownloadProgress({ url: dlUrl, percent: 0, stage: 'error' });
+  }
+  activeYouTubeDownloads.clear();
+  return { success: true };
 });
 
 // YouTube Account Authentication (stores user-signed-in cookies locally for yt-dlp)
@@ -2249,17 +2500,10 @@ ipcMain.handle('import-audio-filepaths', async (_event, filePaths) => {
       const destPath = path.join(AUDIO_DIR, `${Date.now()}_${fileName}`);
       fs.copyFileSync(srcPath, destPath);
 
-      const buffer = fs.readFileSync(destPath);
-      const cleanExt = ext.replace('.', '');
-      let mime = cleanExt;
-      if (cleanExt === 'm4a') mime = 'mp4';
-      else if (cleanExt === 'mp3') mime = 'mpeg';
-      const audioData = `data:audio/${mime};base64,${buffer.toString('base64')}`;
-
       imported.push({
         name: baseName,
         filePath: destPath,
-        audioData,
+        audioData: '',
         duration: 0,
       });
     } catch (err) {
@@ -2337,15 +2581,10 @@ ipcMain.handle('select-audio-files', async () => {
       const destPath = path.join(AUDIO_DIR, `${Date.now()}_${fileName}`);
       fs.copyFileSync(srcPath, destPath);
 
-      const buffer = fs.readFileSync(destPath);
-      const cleanExt = ext.replace('.', '').toLowerCase();
-      const mime = cleanExt === 'm4a' ? 'mp4' : cleanExt;
-      const audioData = `data:audio/${mime};base64,${buffer.toString('base64')}`;
-
       imported.push({
         name: baseName,
         filePath: destPath,
-        audioData,
+        audioData: '',
         duration: 0,
       });
     } catch (err) {
@@ -2459,7 +2698,7 @@ ipcMain.handle('rename-virtual-mic', async () => {
 // GitHub Release Update Checker helper
 function fetchLatestGitHubRelease() {
   return new Promise((resolve) => {
-    let currentVersion = '1.7.13';
+    let currentVersion = '1.7.14';
     try {
       const pkgPath = path.join(__dirname, '../package.json');
       if (fs.existsSync(pkgPath)) {
@@ -2705,6 +2944,85 @@ ipcMain.handle('download-and-install-update', async (event, downloadUrl) => {
 });
 
 // Video Clips & Merged Storage IPC Handlers
+const videoThumbInFlight = new Map();
+const videoThumbQueue = [];
+let videoThumbActiveWorkers = 0;
+const VIDEO_THUMB_CONCURRENCY = 3;
+
+function drainVideoThumbQueue() {
+  while (videoThumbActiveWorkers < VIDEO_THUMB_CONCURRENCY && videoThumbQueue.length > 0) {
+    const job = videoThumbQueue.shift();
+    if (!job) break;
+    videoThumbActiveWorkers += 1;
+    const ffmpeg = getFfmpegPath();
+    const args = [
+      '-ss', '0.5',
+      '-i', job.filePath,
+      '-frames:v', '1',
+      '-vf', 'scale=480:-2',
+      '-q:v', '5',
+      '-y',
+      job.thumbPath,
+    ];
+    const child = spawn(ffmpeg, args, { windowsHide: true });
+    child.on('close', (code) => {
+      videoThumbActiveWorkers -= 1;
+      if (code === 0 && fs.existsSync(job.thumbPath)) {
+        job.resolve(job.thumbPath);
+      } else {
+        // Retry at 0s in case video is shorter than 0.5s
+        const retry = spawn(
+          ffmpeg,
+          ['-i', job.filePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '5', '-y', job.thumbPath],
+          { windowsHide: true }
+        );
+        retry.on('close', () => {
+          job.resolve(fs.existsSync(job.thumbPath) ? job.thumbPath : '');
+        });
+        retry.on('error', () => job.resolve(''));
+      }
+      drainVideoThumbQueue();
+    });
+    child.on('error', () => {
+      videoThumbActiveWorkers -= 1;
+      job.resolve('');
+      drainVideoThumbQueue();
+    });
+  }
+}
+
+ipcMain.handle('get-video-thumbnail', async (_event, filePath) => {
+  try {
+    if (!filePath || typeof filePath !== 'string' || !fs.existsSync(filePath)) return '';
+    const stat = fs.statSync(filePath);
+    const cacheDir = path.join(app.getPath('userData'), 'video_thumbs');
+    if (!fs.existsSync(cacheDir)) {
+      fs.mkdirSync(cacheDir, { recursive: true });
+    }
+    const hash = crypto
+      .createHash('md5')
+      .update(`${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}`)
+      .digest('hex');
+    const thumbPath = path.join(cacheDir, `${hash}.jpg`);
+    if (fs.existsSync(thumbPath)) {
+      return thumbPath;
+    }
+    if (videoThumbInFlight.has(thumbPath)) {
+      return videoThumbInFlight.get(thumbPath);
+    }
+    const promise = new Promise((resolve) => {
+      videoThumbQueue.push({ filePath, thumbPath, resolve });
+      drainVideoThumbQueue();
+    }).finally(() => {
+      videoThumbInFlight.delete(thumbPath);
+    });
+    videoThumbInFlight.set(thumbPath, promise);
+    return promise;
+  } catch (err) {
+    return '';
+  }
+});
+
 ipcMain.handle('load-video-clips', async () => {
   return storageManager.loadVideoClips();
 });
@@ -3463,10 +3781,12 @@ async function initRemoteServer() {
   const initialSettings = storageManager.loadSettings();
   const initialSounds = storageManager.loadSounds();
   const initialClips = storageManager.loadVideoClips();
+  const initialPlaylists = storageManager.loadPlaylists();
 
   latestSoundsCache = initialSounds;
   remoteServer.updateSounds(initialSounds);
   remoteServer.updateVideoClips(initialClips);
+  remoteServer.updatePlaylists(initialPlaylists);
 
   tunnelManager.configure({
     userDataBinDir: path.join(app.getPath('appData'), 'Prism Soundboard', 'bin'),
@@ -3483,6 +3803,74 @@ async function initRemoteServer() {
     handlers: {
       onStatusChanged: (status) => {
         pushRemoteServerStatus(status);
+      },
+      playPlaylist: async (playlistId, opts = {}) => {
+        const lists = storageManager.loadPlaylists();
+        const pl = lists.find((p) => p.id === playlistId);
+        if (!pl) return false;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('remote-play-playlist', {
+            playlistId,
+            shuffle: !!opts.shuffle,
+            startIndex: typeof opts.startIndex === 'number' ? opts.startIndex : 0,
+          });
+        }
+        return true;
+      },
+      queueAction: async (payload) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('live-queue-action', payload);
+        }
+        return true;
+      },
+      savePlaylistsFromRemote: async (nextPlaylists) => {
+        storageManager.savePlaylists(nextPlaylists);
+        remoteServer.updatePlaylists(nextPlaylists);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('playlists-updated', nextPlaylists);
+        }
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('playlists-updated', nextPlaylists);
+        }
+        return nextPlaylists;
+      },
+      downloadYouTubeToPlaylist: async (playlistId, { url, title, thumbnail, durationSec }) => {
+        const lists = Array.isArray(remoteServer.state?.playlists)
+          ? remoteServer.state.playlists
+          : storageManager.loadPlaylists();
+        const target = lists.find((p) => p.id === playlistId);
+        if (!target) return null;
+        const downloaded = await performDownloadYouTubeAudio(url, title, {
+          targetDir: storageManager.getPlaylistSubdir(target.name),
+        });
+        const newTrack = {
+          id: `plt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          title: downloaded.title,
+          author: downloaded.author,
+          audioPath: downloaded.filePath,
+          thumbnail: downloaded.thumbnail || thumbnail || '',
+          duration: downloaded.duration || durationSec || 0,
+          volume: 100,
+          dateAdded: Date.now(),
+        };
+        const latestLists = Array.isArray(remoteServer.state?.playlists)
+          ? remoteServer.state.playlists
+          : storageManager.loadPlaylists();
+        const updatedLists = latestLists.map((p) =>
+          p.id === playlistId
+            ? { ...p, tracks: [...(Array.isArray(p.tracks) ? p.tracks : []), newTrack], updatedAt: Date.now() }
+            : p
+        );
+        storageManager.savePlaylists(updatedLists);
+        remoteServer.updatePlaylists(updatedLists);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('playlists-updated', updatedLists);
+        }
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('playlists-updated', updatedLists);
+        }
+        remoteServer.broadcastToast(`Added "${newTrack.title}" to ${target.name}`, 'success');
+        return updatedLists.find((p) => p.id === playlistId) || null;
       },
       triggerSound: async (soundId, actor) => {
         const sounds = getEffectiveSounds();
@@ -3646,7 +4034,7 @@ async function initRemoteServer() {
           author: 'Phone Upload',
           source: 'local',
           audioPath: destPath,
-          audioData: `data:${mime};base64,${buffer.toString('base64')}`,
+          audioData: '',
           thumbnail: '',
           duration: Number(duration) || 0,
           hotkey: '',

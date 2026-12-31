@@ -4,13 +4,20 @@ contextBridge.exposeInMainWorld('soundboardAPI', {
   // Persistence
   loadSounds: () => ipcRenderer.invoke('load-sounds'),
   saveSounds: (sounds) => ipcRenderer.invoke('save-sounds', sounds),
+  loadPlaylists: () => ipcRenderer.invoke('load-playlists'),
+  savePlaylists: (playlists) => ipcRenderer.invoke('save-playlists', playlists),
+  copyAudioToPlaylists: (audioPath, playlistName) =>
+    ipcRenderer.invoke('copy-audio-to-playlists', { audioPath, playlistName }),
   loadSettings: () => ipcRenderer.invoke('load-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
 
   // YouTube operations
   searchYouTube: (query) => ipcRenderer.invoke('search-youtube', query),
   getTrendingMusic: () => ipcRenderer.invoke('get-trending-music'),
-  downloadYouTubeAudio: (url, title) => ipcRenderer.invoke('download-youtube-audio', { url, title }),
+  fetchYouTubePlaylist: (url) => ipcRenderer.invoke('fetch-youtube-playlist', url),
+  downloadYouTubeAudio: (url, title, isPlaylist = false, playlistName = '') =>
+    ipcRenderer.invoke('download-youtube-audio', { url, title, isPlaylist: !!isPlaylist, playlistName }),
+  cancelYouTubeDownload: (url) => ipcRenderer.invoke('cancel-youtube-download', { url }),
   getYouTubePreviewUrl: (url) => ipcRenderer.invoke('get-youtube-preview-url', url),
   onYouTubeDownloadProgress: (callback) => {
     const handler = (_event, payload) => callback(payload);
@@ -53,6 +60,13 @@ contextBridge.exposeInMainWorld('soundboardAPI', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('panic-hotkey-triggered', handler);
     return () => ipcRenderer.removeListener('panic-hotkey-triggered', handler);
+  },
+
+  onPlaylistPanicHotkeyTriggered: (callback) => {
+    ipcRenderer.removeAllListeners('playlist-panic-hotkey-triggered');
+    const handler = () => callback();
+    ipcRenderer.on('playlist-panic-hotkey-triggered', handler);
+    return () => ipcRenderer.removeListener('playlist-panic-hotkey-triggered', handler);
   },
 
   onRepeatLastHotkeyTriggered: (callback) => {
@@ -149,6 +163,7 @@ contextBridge.exposeInMainWorld('soundboardAPI', {
   replaySaveAudioClip: (options) => ipcRenderer.invoke('replay-save-audio-clip', options),
   replayGetStatus: () => ipcRenderer.invoke('replay-get-status'),
   trimVideoClip: (data) => ipcRenderer.invoke('trim-video-clip', data),
+  getVideoThumbnail: (filePath) => ipcRenderer.invoke('get-video-thumbnail', filePath),
   loadVideoClips: () => ipcRenderer.invoke('load-video-clips'),
   saveVideoClips: (clips) => ipcRenderer.invoke('save-video-clips', clips),
   saveRecordedVideoClip: (data) => ipcRenderer.invoke('save-recorded-video-clip', data),

@@ -12,6 +12,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { YouTubeSearchResult, DownloadedYouTubeAudio } from '../types';
+import { toMediaUrl } from '../services/mediaUrl';
 import prismLogo from '../assets/Prism.png';
 
 interface YouTubeSearchModalProps {
@@ -110,8 +111,9 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
 
   const playDownloadedPreview = (itemId: string, downloaded: DownloadedYouTubeAudio) => {
     stopPreviewAudio();
-    if (!downloaded.audioData) return;
-    const audio = new Audio(downloaded.audioData);
+    const rawSrc = downloaded.filePath || downloaded.audioData;
+    if (!rawSrc) return;
+    const audio = new Audio(toMediaUrl(rawSrc));
     audio.onended = () => {
       if (previewAudioRef.current === audio) {
         previewAudioRef.current = null;
@@ -160,8 +162,10 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
       playDownloadedPreview(item.id, downloaded);
     } catch (err: any) {
       const raw = String(err?.message || err || 'Failed to load preview from YouTube.');
-      const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim();
-      setDownloadError(cleaned || 'Failed to load preview from YouTube.');
+      if (!/cancel/i.test(raw)) {
+        const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim();
+        setDownloadError(cleaned || 'Failed to load preview from YouTube.');
+      }
     } finally {
       setPreviewDownloadingIds((prev) => prev.filter((id) => id !== item.id));
     }
@@ -184,8 +188,10 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
       setAddedIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
     } catch (err: any) {
       const raw = String(err?.message || err || 'Failed to download audio from YouTube.');
-      const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim();
-      setDownloadError(cleaned || 'Failed to download audio from YouTube.');
+      if (!/cancel/i.test(raw)) {
+        const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim();
+        setDownloadError(cleaned || 'Failed to download audio from YouTube.');
+      }
     } finally {
       setDownloadingIds((prev) => prev.filter((id) => id !== item.id));
       setSelectedIds((prev) => prev.filter((id) => id !== item.id));
@@ -496,33 +502,42 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={isBusyDownloading && !isCached}
-                      onClick={() => handleDownload(item, false)}
-                      className={`h-9 px-4 rounded-full text-[12px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs tabular-nums ${
-                        isAdded
-                          ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/30'
-                          : 'bg-accent text-slate-950 hover:brightness-110 disabled:opacity-80'
-                      }`}
-                    >
-                      {isDownloading ? (
-                        <>
-                          <Loader2 size={12} className="animate-spin" />
-                          <span>{isProcessing ? 'Saving...' : `${pct}%`}</span>
-                        </>
-                      ) : isAdded ? (
-                        <>
-                          <Check size={13} />
-                          <span>Added</span>
-                        </>
-                      ) : (
-                        <>
-                          <Download size={12} />
-                          <span>Add</span>
-                        </>
-                      )}
-                    </button>
+                    {isBusyDownloading ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.soundboardAPI?.cancelYouTubeDownload?.(item.url).catch(() => {});
+                        }}
+                        title="Stop download"
+                        className="h-9 px-3.5 rounded-full bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-200 text-[12px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 tabular-nums"
+                      >
+                        <X size={13} />
+                        <span>{isProcessing ? 'Saving...' : `Stop (${pct}%)`}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusyDownloading && !isCached}
+                        onClick={() => handleDownload(item, false)}
+                        className={`h-9 px-4 rounded-full text-[12px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs tabular-nums ${
+                          isAdded
+                            ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/30'
+                            : 'bg-accent text-slate-950 hover:brightness-110 disabled:opacity-80'
+                        }`}
+                      >
+                        {isAdded ? (
+                          <>
+                            <Check size={13} />
+                            <span>Added</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download size={12} />
+                            <span>Add</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
